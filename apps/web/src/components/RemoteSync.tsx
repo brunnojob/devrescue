@@ -71,7 +71,7 @@ export function RemoteSync({
     } catch (error) {
       setMsg(error instanceof Error ? error.message : t("Could not reach the DevRescue server."));
     }
-  }, [status$, list$, accountOnly]);
+  }, [status$, list$, accountOnly, t]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -82,6 +82,7 @@ export function RemoteSync({
     try {
       const r = await fn();
       setMsg(r.ok ? (done ?? "") : (r.error ?? "Request failed"));
+      if (r.ok) setForm({ email: "", password: "" });
       await refresh();
       onAccountChange?.();
     } catch {
@@ -178,7 +179,17 @@ export function RemoteSync({
               {" "}
               {t("Signed in as")} {status.user.email}
             </span>
-            <Button variant="outline" disabled={busy} onClick={() => void act(() => out$())}>
+            <Button
+              variant="outline"
+              disabled={busy}
+              onClick={() =>
+                void act(async () => {
+                  const result = await out$();
+                  if (result.ok) window.location.reload();
+                  return result;
+                })
+              }
+            >
               {" "}
               {t("Sign out")}{" "}
             </Button>

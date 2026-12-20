@@ -32,7 +32,7 @@ export function AccessGate({ children, onLocked }: { children: ReactNode; onLock
       setStatus(null);
       setMessage(t("Access verification unavailable."));
     }
-  }, [statusFn]);
+  }, [statusFn, t]);
   useEffect(() => {
     void refresh();
   }, [refresh]);
@@ -75,6 +75,15 @@ export function AccessGate({ children, onLocked }: { children: ReactNode; onLock
     try {
       const result = await connectFn({ data: { csrf: status?.csrf ?? "" } });
       if (!result.ok) throw new Error(result.error);
+      const url = new URL(result.authorizationUrl);
+      if (
+        url.origin !== "https://github.com" ||
+        url.pathname !== "/login/oauth/authorize" ||
+        url.username ||
+        url.password ||
+        url.searchParams.get("state") !== result.nonce
+      )
+        throw Error("Invalid GitHub authorization URL");
       const code = await new Promise<string>((resolve, reject) => {
         const cleanup = () => {
           window.removeEventListener("message", listener);
@@ -105,7 +114,7 @@ export function AccessGate({ children, onLocked }: { children: ReactNode; onLock
           reject(new Error(t("GitHub connection timed out.")));
         }, 600_000);
         window.addEventListener("message", listener);
-        popup.location.href = result.authorizationUrl;
+        popup.location.href = url.href;
       });
       const completed = await completeFn({
         data: { code, nonce: result.nonce, csrf: status?.csrf ?? "" },
@@ -210,7 +219,11 @@ export function AccessGate({ children, onLocked }: { children: ReactNode; onLock
             </Button>
           )}
           <Button size="sm" asChild>
-            <a href="https://github.com/sponsors/brunnojob" target="_blank" rel="noreferrer">
+            <a
+              href="https://github.com/sponsors/brunnojob"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               <Heart /> {t("Sponsor")}{" "}
             </a>
           </Button>

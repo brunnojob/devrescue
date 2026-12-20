@@ -97,10 +97,9 @@ export const completeGitHub = createServerFn({ method: "POST" })
         if (!pending.length) throw new Error("Invalid OAuth completion");
         const githubToken = await exchangeCode(data.code, data.nonce, token);
         const response = await callAsAppUser(githubToken, "/user");
-        if (!response.ok) throw new Error("GitHub identity unavailable");
         const profile = z
           .object({ id: z.number().int().positive(), login: z.string().min(1).max(100) })
-          .parse(await response.json());
+          .parse(response);
         await bindGitHub(q, user.id, { id: String(profile.id), login: profile.login }, githubToken);
         await getAccess(q, user.id, true);
       });

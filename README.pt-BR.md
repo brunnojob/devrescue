@@ -39,3 +39,13 @@ A configuração do banco e os schemas foram preservados. Nenhuma migração rem
 GitHub Pages hospeda arquivos estáticos. Pro e Developer Program não transformam o Pages em servidor Node nem garantem créditos Azure. Nenhum recurso pago é criado automaticamente.
 
 O acesso hospedado mantém o teste de três horas por identidade GitHub e acesso de patrocinadores. O código e o CLI local continuam MIT. A remoção de segredos é baseada em padrões: revise os relatórios antes de compartilhar.
+
+## Limites e privacidade
+
+A CLI raiz e a Action usam 20 regras. O navegador e a CLI de `apps/web` usam 21. Logs UTF-8 aceitam até 2 MiB, 60 mil linhas, 16.384 unidades UTF-16 por linha e 200 grupos. A raiz rejeita texto acima dos limites e para ao chegar a 200 grupos. O web indica cortes nas linhas ou nos grupos. A saída é 0 para sucesso, 1 para achados com `--fail-on-findings` e 2 para erro de entrada, uso ou operação.
+
+Use `analyze -` para stdin, `compare antes.log depois.log` para comparar, `doctor . --json` para verificar e `fix .` para visualizar. Apenas `fix . --apply ignore-env` altera o projeto. Trabalhe em diretórios confiáveis e estáveis. Sem rede na CLI, a análise escreve no terminal e, se configurado, em `GITHUB_STEP_SUMMARY`. O JSON raiz mantém `sanitizedLog` vazio. A exportação web usa IDs por regra e ordem, referências de linha e `generatedAt: null`. Nomes e caminhos podem expor dados sensíveis. A triagem não substitui a auditoria, o SAST ou os testes do projeto.
+
+A conta hospedada consulta a API. O envio de um resumo exige revisão e ação explícita. Histórico, idioma e tema duram apenas na memória da página. Limpar descarta entradas, resultados, histórico e checklist. Arquivos baixados, dados de versões anteriores e relatórios remotos exigem exclusão separada.
+
+Não há confirmação de publicação no npm. Em um checkout revisado, rode `npm pack` e depois `npx --offline --yes --package ./brunnodev-devrescue-0.1.0.tgz devrescue --help`. Veja os [limites](docs/LIMITATIONS.md) e as [permissões mínimas](SECURITY.md).

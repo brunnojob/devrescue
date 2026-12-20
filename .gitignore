@@ -1,6 +1,6 @@
 node_modules/
 .env
-.env.*
+.env*
 !.env.example
 *.log
 !examples/*.log
@@ -13,3 +13,16 @@ reports/
 
 api-dist/
 .tanstack/
+.cache/
+.npm/
+*.pem
+*.key
+*.p12
+*.pfx
+*.dump
+*.sql.gz
+*.sqlite*
+*.db
+*.tgz
+*.sarif
+devrescue-report.*

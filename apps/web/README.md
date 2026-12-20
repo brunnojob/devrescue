@@ -13,7 +13,7 @@ npm run api:build
 npm run api:start
 ```
 
-Open the workbench at `/devrescue/`. Hash routes work on GitHub Pages without rewrite rules. Eight appearance themes and English/Portuguese preferences are stored locally.
+Open the workbench at `/devrescue/`. Hash routes work on GitHub Pages without rewrite rules. Eight appearance themes and English/Portuguese preferences stay in memory until reload. Use Node 22.12+ or Node 24 for the frontend toolchain.
 
 Set the public `VITE_API_BASE_URL` before building (see `.env.example`). It must point at the HTTPS API, never at PostgreSQL. The GitHub Pages workflow reads this from the repository variable `DEVRESCUE_API_URL`. Without a configured API, account features show an explicit setup message.
 

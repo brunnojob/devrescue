@@ -1,10 +1,9 @@
+import { readJson, serviceUrl } from "../src/lib/http";
 import { createHmac, createHash } from "node:crypto";
 export function callbackUrl() {
   const origin = process.env["API_ORIGIN"];
   if (!origin) throw Error("API_ORIGIN not configured");
-  const url = new URL(origin);
-  if (url.protocol !== "https:" && url.hostname !== "localhost" && url.hostname !== "127.0.0.1")
-    throw Error("API_ORIGIN must use HTTPS");
+  const url = serviceUrl(origin);
   return new URL("/api/public/github/return", url).toString();
 }
 function verifier(nonce: string, session: string) {
@@ -40,15 +39,17 @@ export async function exchangeCode(code: string, nonce: string, session: string)
       redirect_uri: callbackUrl(),
       code_verifier: verifier(nonce, session),
     }),
+    redirect: "error",
     signal: AbortSignal.timeout(10000),
   });
-  const data = (await response.json()) as { access_token?: string; error?: string };
-  if (!response.ok || data.error || !data.access_token) throw Error("GitHub authorization failed");
+  const data = (await readJson(response, 65536)) as { access_token?: string; error?: string };
+  if (!response.ok || data.error || typeof data.access_token !== "string" || !data.access_token)
+    throw Error("GitHub authorization failed");
   return data.access_token;
 }
 export async function callAsAppUser(token: string, pathname: string, body?: unknown) {
   if (!["/user", "/graphql"].includes(pathname)) throw Error("Unsupported GitHub endpoint");
-  return fetch("https://api.github.com" + pathname, {
+  const response = await fetch("https://api.github.com" + pathname, {
     method: body ? "POST" : "GET",
     headers: {
       authorization: `Bearer ${token}`,
@@ -58,6 +59,8 @@ export async function callAsAppUser(token: string, pathname: string, body?: unkn
       ...(body ? { "content-type": "application/json" } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),
+    redirect: "error",
     signal: AbortSignal.timeout(10000),
   });
+  return readJson(response, 512 * 1024);
 }

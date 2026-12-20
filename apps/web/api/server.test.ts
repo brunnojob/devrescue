@@ -149,3 +149,39 @@ it("binds direct GitHub authorization and code exchange with PKCE", async () => 
     vi.unstubAllEnvs();
   }
 });
+
+it("rejects invalid byte sequences, reserved keys and excessive nesting at the API", async () => {
+  for (const body of [
+    new Uint8Array([255]),
+    '{"__proto__":{}}',
+    '{"constructor":{}}',
+    '{"prototype":{}}',
+    "[".repeat(40) + "0" + "]".repeat(40),
+  ]) {
+    const response = await fetch(base + "/api/authenticate", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body,
+    });
+    expect(response.status).toBe(400);
+  }
+});
+
+it("sends GitHub requests with a deadline, blocks redirects and caps the body", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.redirect("https://example.com"))
+    .mockResolvedValueOnce(new Response("x".repeat(524289)));
+  vi.stubGlobal("fetch", fetchMock);
+  try {
+    await expect(callAsAppUser("synthetic", "/user")).rejects.toThrow();
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.github.com/user");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({
+      redirect: "error",
+      signal: expect.any(AbortSignal),
+    });
+    await expect(callAsAppUser("synthetic", "/graphql", {})).rejects.toThrow();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

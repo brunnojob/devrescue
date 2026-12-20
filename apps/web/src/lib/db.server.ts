@@ -21,9 +21,20 @@ export function buildDbConfig(
   }
   if (!/^postgres(ql)?:$/.test(url.protocol))
     return { ok: false, missing: [], error: `${name} must be postgres://` };
-  if (url.hostname !== EXPECTED_HOST)
+  if (url.hostname !== EXPECTED_HOST || (url.port && url.port !== "5432"))
     return { ok: false, missing: [], error: `${name} host must be ${EXPECTED_HOST}` };
-  for (const k of ["sslmode", "ssl", "sslrootcert", "sslcert", "sslkey", "uselibpqcompat"])
+  for (const k of [
+    "host",
+    "port",
+    "hostaddr",
+    "service",
+    "sslmode",
+    "ssl",
+    "sslrootcert",
+    "sslcert",
+    "sslkey",
+    "uselibpqcompat",
+  ])
     url.searchParams.delete(k);
   const ca = env.PGSSLROOTCERT_PEM?.includes("BEGIN CERTIFICATE")
     ? env.PGSSLROOTCERT_PEM

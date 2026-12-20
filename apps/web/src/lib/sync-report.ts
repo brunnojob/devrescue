@@ -1,7 +1,7 @@
 // Pure, client-safe: builds and validates the sanitized, derived report that may be synced.
 // The full log (even sanitized) is never part of a synced report.
 import { z } from "zod";
-import { redact, type AnalysisResult } from "./analyzer";
+import { exportFindings, redact, type AnalysisResult } from "./analyzer";
 
 export const LIMITS = {
   findings: 50,
@@ -38,24 +38,25 @@ export function toSyncReport(r: AnalysisResult): SyncReport {
     title: clean(r.findings[0]?.title ?? "No findings", LIMITS.titleChars),
     lineCount: r.lineCount,
     redactions: r.redactions,
-    findings: r.findings.slice(0, LIMITS.findings).map((f) => ({
-      ruleId: f.ruleId,
-      title: clean(f.title, LIMITS.titleChars),
-      category: f.category,
-      severity: f.severity,
-      confidence: f.confidence,
-      occurrences: f.occurrences,
-      ...(f.location ? { location: clean(f.location, LIMITS.titleChars) } : {}),
-      evidence: f.evidence
-        .slice(0, LIMITS.evidencePerFinding)
-        .map((e) => clean(e, LIMITS.evidenceChars)),
-    })),
+    findings: exportFindings(r)
+      .slice(0, LIMITS.findings)
+      .map((f) => ({
+        ruleId: f.ruleId,
+        title: clean(f.title, LIMITS.titleChars),
+        category: f.category,
+        severity: f.severity,
+        confidence: f.confidence,
+        occurrences: f.occurrences,
+        evidence: f.evidence
+          .slice(0, LIMITS.evidencePerFinding)
+          .map((e) => clean(e, LIMITS.evidenceChars)),
+      })),
   };
 }
 
 /** Server-side gate: size limit, strict schema, then re-redact every string (defense in depth). */
 export function parseSyncReport(input: unknown): SyncReport {
-  if (JSON.stringify(input ?? null).length > LIMITS.payloadBytes)
+  if (new TextEncoder().encode(JSON.stringify(input ?? null)).length > LIMITS.payloadBytes)
     throw new Error("Report too large");
   const r = syncReportSchema.parse(input);
   return {
@@ -64,8 +65,8 @@ export function parseSyncReport(input: unknown): SyncReport {
     findings: r.findings.map((f) => ({
       ...f,
       title: clean(f.title, LIMITS.titleChars),
-      ...(f.location ? { location: clean(f.location, LIMITS.titleChars) } : {}),
-      evidence: f.evidence.map((e) => clean(e, LIMITS.evidenceChars)),
+      location: undefined,
+      evidence: f.evidence.filter((e) => /^L[0-9]{1,6}$/.test(e)),
     })),
   };
 }

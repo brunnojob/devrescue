@@ -17,9 +17,11 @@
     "start": "npm --prefix apps/web run api:start"
   },
   "files": [
-    "src",
-    "bin",
-    "examples",
+    "src/engine.js",
+    "src/doctor.js",
+    "src/files.js",
+    "bin/devrescue.js",
+    "examples/build.log",
     "action.yml",
     "README.md",
     "LICENSE"
@@ -28,5 +30,9 @@
     "type": "git",
     "url": "https://github.com/brunnojob/devrescue.git"
   },
-  "funding": "https://github.com/sponsors/brunnojob"
+  "funding": "https://github.com/sponsors/brunnojob",
+  "homepage": "https://github.com/brunnojob/devrescue#readme",
+  "bugs": {
+    "url": "https://github.com/brunnojob/devrescue/issues"
+  }
 }

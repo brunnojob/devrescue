@@ -11,7 +11,7 @@ node bin/devrescue.js analyze ./ci.log --markdown --fail-on-findings
 ```
 
 Input must be a regular UTF-8 file no larger than 2 MiB (2,097,152 bytes).
-Reports include grouped findings, available locations, redacted evidence,
+Reports include grouped findings, available locations, line references,
 probable causes, suggested commands, and warnings. They exclude the full log.
 Redaction is pattern-based, not a guarantee that every possible secret is found;
 review reports before sharing them.
@@ -24,14 +24,15 @@ Exit codes:
 
 ## Use in a workflow
 
-After releasing a tag containing the root `action.yml`, `bin/devrescue.js`,
-and `bin/analyzer.cjs`:
+The root Action uses its own 20-rule engine. This example pins an earlier source snapshot. Use a reviewed full release commit when the fixes are available.
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+  with:
+    persist-credentials: false
 - name: Diagnose an existing CI log
   if: always()
-  uses: brunnojob/devrescue@v1
+  uses: brunnojob/devrescue@57ad22588211cd3bb60c18e7fbdd70ab9bb7337d # 0.1.0 source snapshot
   with:
     log-path: ./ci.log
     fail-on-findings: "false"
@@ -39,19 +40,17 @@ and `bin/analyzer.cjs`:
 
 The preceding workflow steps must create `ci.log`; this action does not capture
 other steps' logs automatically. The sanitized Markdown report is printed and
-appended to the GitHub job summary. Workflow commands are disabled while
-printing untrusted evidence.
+appended to the GitHub job summary. The path must stay inside the workspace. The web companion has 21 rules. Both use a 2 MiB limit. See [analysis limits and export changes](../../../docs/LIMITATIONS.md).
 
 ## Prepare a release
 
-```sh
-bun install --frozen-lockfile
-bun run cli:compile
-bunx vitest run src/lib/analyzer.test.ts src/lib/cli.test.ts
-node bin/devrescue.js --help
-```
+Run these commands inside apps/web.
 
-Commit the generated `bin/analyzer.cjs` alongside the CLI and `action.yml` in
-the repository root before creating a release. Compilation is a maintainer
-step; action consumers do not need Bun, TypeScript, or an installation step.
-The CLI tests compare the shipped analyzer to its source to detect stale releases.
+~~~sh
+npm ci
+npm run cli:compile
+npm test
+node bin/devrescue.js --help
+~~~
+
+Commit the generated bin/analyzer.cjs alongside its TypeScript source. Tests compare both files. Action consumers do not need TypeScript or a package installation.
