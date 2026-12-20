@@ -115,4 +115,10 @@ The root package is `@brunnodev/devrescue` 0.1.0. Registry availability is uncon
 - The local CLI has no network client, telemetry or child process. Installing Node, packages or Actions can require network access. Analysis writes to stdout and appends Markdown once if `GITHUB_STEP_SUMMARY` is set. Treat reports, paths and filenames as sensitive. Reports omit raw evidence. Root JSON keeps `sanitizedLog` empty. The web and companion exports use rule and ordinal IDs, line references and `generatedAt: null` for reproducibility.
 - Hosted account checks use the configured API. No logs or source excerpts are synced. Only send a reviewed summary using the explicit upload control. Current analysis state and opt-in history stay in memory. Clear drops local input, results, history and checks. Old browser data, downloaded files and cloud reports require separate deletion.
 
+### CLI comparison and patch migration
+
+`compare` uses the original logs. Paths such as `src/ação.ts` and `src/[id].ts` can appear as `[path omitted]` in reports. Grouping and comparison use private identities in memory. A saved JSON report with omitted paths cannot reconstruct those identities.
+
+`doctor --json` and the `fix` preview now emit patches with `version: 1`, `operation: "append"`, `id`, `file`, `exists`, `beforeHash` and `delta`. The delta is just the text to append. Never replace the file with it. Update consumers that read `before` or `after`. The local `applyPatch(root, patch)` helper checks file presence, SHA-256 of the original UTF-8 bytes and the exact allowed addition. It also accepts fully matching legacy snapshots. Unknown versions, mixed formats and stale or altered patches are rejected. The CLI recalculates the proposal when you run `fix . --apply ignore-env`.
+
 See [security and minimum permissions](SECURITY.md) before using unfamiliar repositories, logs or account services.

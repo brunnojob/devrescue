@@ -31,9 +31,27 @@ export const rules = [
   rule('git-conflict', /CONFLICT \(|Merge conflict in|^<{7} /, 'Unresolved merge conflict', 'Git could not reconcile overlapping changes.', ['git status', 'Resolve conflict markers, review the combined behavior and rerun tests.'], 'git'),
   rule('test-failure', /^(?:FAIL\s|FAILED\s|AssertionError\b)|\bTests:\s+\d+ failed/, 'Test assertion failed', 'Expected and actual behavior differ; a failing test alone does not establish the root cause.', ['Run the reported test in isolation.', 'Inspect the assertion diff and recent code changes.'], 'tests'),
 ];
-function locationFile(name) {
+const omittedPath = '[path omitted]';
+const privateKeys = new WeakMap();
+function exportPath(name) {
   return name.length <= 240 && /^[a-zA-Z0-9_./@ +\\-]+$/.test(name) &&
-    !name.split(/[\\/]/).includes('..') && name === sanitize(name) ? name : '[path omitted]';
+    !name.split(/[\\/]/).includes('..') && name === sanitize(name) ? name : omittedPath;
+}
+function findingKey({id, location}) {
+  return JSON.stringify([id, location?.file, location?.line]);
+}
+function exportFinding([key, finding]) {
+  // Keep comparison identity out of JSON, Markdown and the public finding object.
+  const loc = finding.location;
+  const result = {...finding, location: loc && {...loc, file: exportPath(loc.file)}};
+  if (result.location?.file === omittedPath) privateKeys.set(result, key);
+  return result;
+}
+function comparisonKey(finding) {
+  if (finding.location?.file !== omittedPath) return findingKey(finding);
+  const key = privateKeys.get(finding);
+  if (!key) throw new Error('Compare the original logs to distinguish omitted paths.');
+  return key;
 }
 export function analyze(input) {
   if (BufferByteLength(input) > MAX_BYTES) throw new Error('Log exceeds 2 MiB; split it before analysis.');
@@ -51,13 +69,13 @@ export function analyze(input) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const py = line.match(/File "([^"]+)", line (\d{1,9})\b/);
-    if (py) pythonLocation = {file: locationFile(py[1]), line: Number(py[2])};
+    if (py) pythonLocation = {file: py[1], line: Number(py[2])};
     if (!line.trim()) pythonLocation = null;
     const loc = line.match(/(?:^|\s)([^\s():]+\.[A-Za-z0-9]+)(?:\((\d{1,9}),(\d{1,9})\)|:(\d{1,9})\b(?::(\d{1,9})\b)?)/);
     for (const r of rules) {
       if (!r.pattern.test(line)) continue;
-      const location = loc ? {file: locationFile(loc[1]), line: Number(loc[2] || loc[4]), column: Number(loc[3] || loc[5] || 1)} : (r.id.startsWith('python-') ? pythonLocation : null);
-      const key = `${r.id}:${location?.file || ''}:${location?.line || ''}`;
+      const location = loc ? {file: loc[1], line: Number(loc[2] || loc[4]), column: Number(loc[3] || loc[5] || 1)} : (r.id.startsWith('python-') ? pythonLocation : null);
+      const key = findingKey({id:r.id, location});
       const existing = findings.get(key);
       if (existing) { existing.occurrences++; continue; }
       findings.set(key, {id:r.id, category:r.category, severity:'error', title:r.title, cause:r.cause, confidence:'pattern-match', location, logLine:i+1, evidence:r.id+' at log line '+(i+1), occurrences:1, steps:r.steps, automaticFix:false});
@@ -65,13 +83,12 @@ export function analyze(input) {
     }
     if (findings.size >= 200) break;
   }
-  return {schemaVersion:1, totalLines:lines.length, findings:[...findings.values()], recognized:findings.size > 0, note: findings.size ? 'Pattern matches are diagnostic leads, not proof of root cause. Review commands before use.' : 'No supported signature matched. This does not mean the build passed.', sanitizedLog:''};
+  return {schemaVersion:1, totalLines:lines.length, findings:Array.from(findings, exportFinding), recognized:findings.size > 0, note: findings.size ? 'Pattern matches are diagnostic leads, not proof of root cause. Review commands before use.' : 'No supported signature matched. This does not mean the build passed.', sanitizedLog:''};
 }
 function BufferByteLength(value) { return new TextEncoder().encode(value).length; }
 export function compare(before, after) {
-  const key = f => `${f.id}:${f.location?.file || ''}:${f.location?.line || ''}`;
-  const old = new Set(before.findings.map(key)), current = new Set(after.findings.map(key));
-  return {added:after.findings.filter(f=>!old.has(key(f))), resolved:before.findings.filter(f=>!current.has(key(f))), recurring:after.findings.filter(f=>old.has(key(f))), note:'Resolved means absent from this log, not independently verified fixed.'};
+  const old = new Set(before.findings.map(comparisonKey)), current = new Set(after.findings.map(comparisonKey));
+  return {added:after.findings.filter(f=>!old.has(comparisonKey(f))), resolved:before.findings.filter(f=>!current.has(comparisonKey(f))), recurring:after.findings.filter(f=>old.has(comparisonKey(f))), note:'Resolved means absent from this log, not independently verified fixed.'};
 }
 export function markdown(report) {
   const safe = s => String(s).replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/`/g, '').replace(/\r?\n/g, ' ');

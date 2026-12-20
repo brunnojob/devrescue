@@ -46,6 +46,10 @@ A CLI raiz e a Action usam 20 regras. O navegador e a CLI de `apps/web` usam 21.
 
 Use `analyze -` para stdin, `compare antes.log depois.log` para comparar, `doctor . --json` para verificar e `fix .` para visualizar. Apenas `fix . --apply ignore-env` altera o projeto. Trabalhe em diretórios confiáveis e estáveis. Sem rede na CLI, a análise escreve no terminal e, se configurado, em `GITHUB_STEP_SUMMARY`. O JSON raiz mantém `sanitizedLog` vazio. A exportação web usa IDs por regra e ordem, referências de linha e `generatedAt: null`. Nomes e caminhos podem expor dados sensíveis. A triagem não substitui a auditoria, o SAST ou os testes do projeto.
 
+Use os logs originais na comparação. O agrupamento e a comparação distinguem os caminhos em memória, mesmo quando o relatório mostra `[path omitted]`. A identidade privada não fica no JSON.
+
+As prévias de `doctor` e `fix` usam `version: 1`, `operation: "append"` e `delta` no lugar de `before` e `after`. O campo `delta` contém apenas o acréscimo. Nunca substitua o arquivo por esse conteúdo. O helper local `applyPatch` verifica a existência do arquivo, o SHA-256 original e o acréscimo exato permitido. Também aceita o formato antigo com os dois conteúdos integrais correspondentes. A CLI recalcula a proposta ao executar `fix . --apply ignore-env`.
+
 A conta hospedada consulta a API. O envio de um resumo exige revisão e ação explícita. Histórico, idioma e tema duram apenas na memória da página. Limpar descarta entradas, resultados, histórico e checklist. Arquivos baixados, dados de versões anteriores e relatórios remotos exigem exclusão separada.
 
 Não há confirmação de publicação no npm. Em um checkout revisado, rode `npm pack` e depois `npx --offline --yes --package ./brunnodev-devrescue-0.1.0.tgz devrescue --help`. Veja os [limites](docs/LIMITATIONS.md) e as [permissões mínimas](SECURITY.md).

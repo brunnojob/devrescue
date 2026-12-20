@@ -28,6 +28,12 @@ function addition(before) {
   const nl = before.includes('\r\n') ? '\r\n' : '\n';
   return (before && !before.endsWith('\n') ? nl : '')+['','# Local credentials','.env','.env.local',''].join(nl);
 }
+function needsIgnore(text) {
+  return !text.split(/\r?\n/).some(line => ['.env','/.env'].includes(line.trim()));
+}
+export function previewPatch({id,file,beforeHash,exists,before}) {
+  return {version:1,operation:'append',id,file,beforeHash,exists,delta:addition(before)};
+}
 function envKeys(text) {return [...text.matchAll(/^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=/gm)].map(m=>m[1]);}
 export async function doctor(directory) {
   const root = await checkedPath(directory), findings = [], patches = [];
@@ -60,8 +66,7 @@ export async function doctor(directory) {
   }
   const ignore = names.includes('.gitignore') ? await localText(root,'.gitignore') : '';
   // Only a narrow, reviewable patch is automatic. Never invent secret values.
-  const exact = ignore.split(/\r?\n/).map(s=>s.trim());
-  if (!exact.includes('.env') && !exact.includes('/.env')) {
+  if (needsIgnore(ignore)) {
     add('env-ignore','Local .env is not explicitly ignored','Add .env to .gitignore; already tracked files require separate review.');
     patches.push({id:'ignore-env',file:'.gitignore',before:ignore,after:ignore+addition(ignore),beforeHash:hash(ignore),exists:names.includes('.gitignore')});
   }
@@ -91,14 +96,22 @@ export async function doctor(directory) {
   return {root,findings,patches,scanned,limits:'Scans up to 500 source files, 20000 directory entries, depth 5, 256 KiB per file. It does not validate secret values or execute project scripts.'};
 }
 export async function applyPatch(root, patch) {
-  if(patch.id!=='ignore-env' || patch.file!=='.gitignore') throw new Error('Unsupported patch.');
+  if(!patch || patch.id!=='ignore-env' || patch.file!=='.gitignore' ||
+    typeof patch.exists!=='boolean' || typeof patch.beforeHash!=='string' ||
+    !/^[a-f0-9]{64}$/.test(patch.beforeHash)) throw new Error('Unsupported patch.');
+  const append = patch.version===1 && patch.operation==='append' && typeof patch.delta==='string';
+  // Accept full legacy snapshots only when both match the current file and permitted edit.
+  const fields = ['id','file','exists','beforeHash',...(append ? ['version','operation','delta'] : ['before','after'])];
+  if(Object.keys(patch).length!==fields.length || !fields.every(key=>Object.hasOwn(patch,key)))
+    throw new Error('Unsupported patch format.');
   root=await checkedPath(root);
   const target=path.join(root,patch.file), present=await exists(target);
   if(present!==patch.exists) throw new Error('File changed since preview.');
   const before=present?await localText(root,patch.file):'';
   if(hash(before)!==patch.beforeHash) throw new Error('File changed since preview.');
   const delta=addition(before);
-  if(patch.after!==before+delta) throw new Error('Patch content mismatch.');
+  if(!needsIgnore(before) || (append ? patch.delta!==delta : patch.before!==before || patch.after!==before+delta))
+    throw new Error('Patch content mismatch.');
   if(present) {
     const handle=await open(target,constants.O_RDWR | constants.O_APPEND | noFollow);
     try {
@@ -111,7 +124,7 @@ export async function applyPatch(root, patch) {
       await writeFile(target+'.devrescue.backup',original,{flag:'wx',mode:0o600});
       await handle.appendFile(delta);
     } finally { await handle.close(); }
-  } else await writeFile(target,patch.after,{flag:'wx'});
+  } else await writeFile(target,delta,{flag:'wx'});
   return {file:target,backup:present?target+'.devrescue.backup':null};
 }
 
