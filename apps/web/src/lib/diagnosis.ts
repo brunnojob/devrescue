@@ -201,7 +201,9 @@ export function buildPlan(r: AnalysisResult, radius = 2): Plan {
       to = Math.min(lines.length, first + radius);
     const snippet: string[] = [];
     for (let n = from; first && n <= to; n++)
-      snippet.push(`${n === first ? ">" : " "} ${String(n).padStart(4)} | ${lines[n - 1] ?? ""}`);
+      snippet.push(
+        `${n === first ? ">" : " "} ${String(n).padStart(4)} | ${lines[n - 1]?.slice(0, 500) ?? ""}`,
+      );
     return {
       ...f,
       ...parseLocation(f.location),
@@ -241,7 +243,7 @@ export function sourceExcerpt(source: string, line: number, radius = 4): string[
   const ls = source.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   for (let n = Math.max(1, line - radius); n <= Math.min(ls.length, line + radius); n++)
-    out.push(`${n === line ? ">" : " "} ${String(n).padStart(4)} | ${ls[n - 1]}`);
+    out.push(`${n === line ? ">" : " "} ${String(n).padStart(4)} | ${ls[n - 1]?.slice(0, 500)}`);
   return out;
 }
 
@@ -251,19 +253,21 @@ export function sourceHints(
   source: string,
 ): string[] {
   const ev = d.evidence.join("\n");
-  const imports = [...source.matchAll(/^\s*import\s+(?:[\s\S]*?from\s+)?["']([^"']+)["']/gm)].map(
-    (m) => m[1] ?? "",
-  );
+  const imports = [
+    ...source.matchAll(
+      /^[ \t]*import[ \t]+(?:[^ \t\r\n][^\r\n]{0,1024}?from[ \t]+)?["']([^"'\r\n]{1,256})["']/gm,
+    ),
+  ].map((m) => m[1] ?? "");
   const pyImports = [
-    ...source.matchAll(/^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w.]+))/gm),
+    ...source.matchAll(/^[ \t]*(?:from[ \t]+([\w.]+)[ \t]+import|import[ \t]+([\w.]+))/gm),
   ].map((m) => m[1] || m[2] || "");
   const hints: string[] = [];
   const name = /Cannot find name '([^']+)'/.exec(ev)?.[1];
-  if (name) {
+  if (name && /^[A-Za-z_]\w{0,127}$/.test(name)) {
     const declared =
       new RegExp(`\\b(?:const|let|var|function|class|type|interface|enum)\\s+${name}\\b`).test(
         source,
-      ) || new RegExp(`^\\s*import[^\\n]*\\b${name}\\b`, "m").test(source);
+      ) || new RegExp(`^[ \\t]*import[^\\n]*\\b${name}\\b`, "m").test(source);
     hints.push(
       declared
         ? `\`${name}\` appears in this file — check its scope and spelling at the reported line.`

@@ -1,9 +1,12 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.MAX_BYTES = void 0;
 exports.stripAnsi = stripAnsi;
 exports.redact = redact;
+exports.validateText = validateText;
 exports.analyze = analyze;
 exports.compareLogs = compareLogs;
+exports.exportFindings = exportFindings;
 exports.toJSON = toJSON;
 exports.toMarkdown = toMarkdown;
 // eslint-disable-next-line no-control-regex -- ESC is the control char that defines an ANSI sequence
@@ -12,9 +15,12 @@ function stripAnsi(s) {
     return s.replace(ANSI, "");
 }
 const REDACTORS = [
-    [/\b([a-z][a-z0-9+.-]*:\/\/)([^:/\s@]+):([^@\s/]+)@/gi, (_m, p, u) => `${p}${u}:[REDACTED]@`],
     [
-        /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+        /\b([a-z][a-z0-9+.-]{0,30}:\/\/)([^:/\s@]+):([^@\s/]+)@/gi,
+        (_m, p, u) => `${p}${u}:[REDACTED]@`,
+    ],
+    [
+        /-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)/g,
         "[REDACTED_PRIVATE_KEY]",
     ],
     [/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g, "[REDACTED_GITHUB_TOKEN]"],
@@ -23,7 +29,8 @@ const REDACTORS = [
         "[REDACTED_TOKEN]",
     ],
     [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, "[REDACTED_JWT]"],
-    [/(authorization:\s*(?:bearer|basic)\s+)\S+/gi, "$1[REDACTED]"],
+    [/(authorization[ \t]*:[ \t]*)[^\r\n]+/gi, "$1[REDACTED]"],
+    [/^([ \t]*(?:export[ \t]+)?[A-Z_][A-Z0-9_]*=)[^\r\n]+/gm, "$1[REDACTED]"],
     [
         /\b((?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret)\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi,
         "$1[REDACTED]",
@@ -31,13 +38,13 @@ const REDACTORS = [
 ];
 function redact(s) {
     let count = 0, text = s;
-    for (const [re, rep] of REDACTORS)
+    for (const [re, rep] of REDACTORS) {
+        const single = new RegExp(re.source, re.flags.replace("g", ""));
         text = text.replace(re, (...args) => {
             count++;
-            return typeof rep === "string"
-                ? (args[0] ?? "").replace(new RegExp(re.source, re.flags.replace("g", "")), rep)
-                : rep(...args);
+            return typeof rep === "string" ? (args[0] ?? "").replace(single, rep) : rep(...args);
         });
+    }
     return { text, count };
 }
 const RULES = [
@@ -47,7 +54,7 @@ const RULES = [
         category: "typescript",
         severity: "error",
         confidence: 0.95,
-        pattern: /(?<![\w./\\-])([\w./\\-]+\.(?:tsx?|mts|cts))[(:](\d+)[,:](\d+)\)?:?\s*-?\s*error\s+(TS\d+):\s*(.+)/,
+        pattern: /(?<![\w./\\-])([\w./\\-]+\.(?:tsx?|mts|cts))[(:](\d+)[,:](\d+)\)?:?\s*(?:-\s*)?error\s+(TS\d+):\s*(.+)/,
         location: (m) => `${m[1]}:${m[2]}:${m[3]}`,
         key: (m) => `${m[1]}:${m[2]}:${m[4]}`,
         explanation: "The TypeScript compiler reported a type or syntax error at a specific file and line.",
@@ -149,7 +156,7 @@ const RULES = [
         category: "system",
         severity: "critical",
         confidence: 0.9,
-        pattern: /JavaScript heap out of memory|FATAL ERROR: .*Allocation failed|OOMKilled|Killed process \d+|MemoryError|exit code 137/i,
+        pattern: /JavaScript heap out of memory|FATAL ERROR: .{0,512}Allocation failed|OOMKilled|Killed process \d+|MemoryError|exit code 137/i,
         key: () => "x",
         explanation: "The process exceeded available memory (Node heap limit, container limit, or system OOM killer).",
         commands: [
@@ -165,7 +172,7 @@ const RULES = [
         category: "docker",
         severity: "error",
         confidence: 0.95,
-        pattern: /Cannot connect to the Docker daemon|error during connect:.*docker|Is the docker daemon running/i,
+        pattern: /Cannot connect to the Docker daemon|error during connect:.{0,512}docker|Is the docker daemon running/i,
         key: () => "x",
         explanation: "The Docker CLI cannot reach the daemon. It may be stopped or the context/socket is wrong.",
         commands: ["docker context ls", "docker info", "systemctl status docker"],
@@ -189,7 +196,7 @@ const RULES = [
         category: "database",
         severity: "error",
         confidence: 0.9,
-        pattern: /(?:ECONNREFUSED[^\n]*:5432|could not connect to server|connection to server at .* failed|password authentication failed for user|FATAL:\s+(?:database "[^"]+" does not exist|no pg_hba\.conf entry))/i,
+        pattern: /(?:ECONNREFUSED[^\n]{0,512}:5432|could not connect to server|connection to server at .{0,512} failed|password authentication failed for user|FATAL:\s+(?:database "[^"]+" does not exist|no pg_hba\.conf entry))/i,
         key: () => "x",
         explanation: "The client could not connect or authenticate to PostgreSQL (server down, wrong host/port, credentials, or pg_hba/firewall rules).",
         commands: ["pg_isready -h <host> -p 5432", "psql \"$DATABASE_URL\" -c 'select 1'"],
@@ -203,7 +210,7 @@ const RULES = [
         category: "database",
         severity: "error",
         confidence: 0.8,
-        pattern: /(?:migration[^\n]*(?:failed|error)|relation "[^"]+" (?:already exists|does not exist)|column "[^"]+" (?:of relation "[^"]+" )?does not exist)/i,
+        pattern: /(?:migration[^\n]{0,512}(?:failed|error)|relation "[^"]+" (?:already exists|does not exist)|column "[^"]+" (?:of relation "[^"]+" )?does not exist)/i,
         key: () => "x",
         explanation: "A schema migration failed or the schema is out of sync with what the code expects.",
         commands: ["<tool> migrate status", "psql \"$DATABASE_URL\" -c '\\dt'"],
@@ -270,7 +277,7 @@ const RULES = [
         category: "tests",
         severity: "error",
         confidence: 0.85,
-        pattern: /(?:Tests?:\s+(\d+) failed|(\d+) failed[,\s]|FAIL\s+(\S+\.(?:test|spec)\.\w+)|=+ (\d+) failed|AssertionError)/,
+        pattern: /(?:Tests?:\s+(\d+) failed|\b(\d+) failed[,\s]|FAIL\s+(\S+\.(?:test|spec)\.\w+)|(?<!=)=+ (\d+) failed|AssertionError)/,
         key: (m) => m[3] || "summary",
         location: (m) => m[3],
         explanation: "One or more automated tests failed. Inspect the first failing assertion.",
@@ -306,7 +313,7 @@ const RULES = [
         category: "system",
         severity: "error",
         confidence: 0.85,
-        pattern: /(?:Missing (?:required )?(?:environment|env) variable[:\s]*['"`]?([A-Z][A-Z0-9_]+)|([A-Z][A-Z0-9_]{2,}) (?:is not set|is not defined|must be set|is required))/,
+        pattern: /(?:Missing (?:required )?(?:environment|env) variable[:\s]*['"`]?([A-Z][A-Z0-9_]+)|\b([A-Z][A-Z0-9_]{2,}) (?:is not set|is not defined|must be set|is required))/,
         key: (m) => m[1] || m[2],
         location: (m) => `env ${m[1] || m[2]}`,
         explanation: "The program expected a configuration variable that is not set in this shell, .env file or CI secret store.",
@@ -324,12 +331,42 @@ const RULES = [
         commands: ["npm ci && npm test", "act -j <job>   # run the workflow locally"],
     },
 ];
+exports.MAX_BYTES = 2 * 1024 * 1024;
+function validateText(raw) {
+    if (raw.length > exports.MAX_BYTES || new TextEncoder().encode(raw).length > exports.MAX_BYTES)
+        throw Error("Text exceeds 2 MiB.");
+    // eslint-disable-next-line no-control-regex
+    if (raw.includes("\0") || /^\uFEFF?PK(?:\x03\x04|\x05\x06|\x07\x08)/.test(raw))
+        throw Error("Expected text.");
+}
 const MAX_EVIDENCE = 3;
 function analyze(raw) {
-    const { text: sanitized, count: redactions } = redact(stripAnsi(raw).replace(/\r\n?/g, "\n"));
+    validateText(raw);
+    let truncated = false;
+    const normalized = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+    let i = -1;
+    for (let n = 0; n < 60000; n++) {
+        i = normalized.indexOf("\n", i + 1);
+        if (i < 0)
+            break;
+    }
+    if (i >= 0)
+        truncated = true;
+    const bounded = (i < 0 ? normalized : normalized.slice(0, i))
+        .split("\n")
+        .map((line) => {
+        if (line.length <= 16384)
+            return line;
+        truncated = true;
+        return line.slice(0, 16384);
+    })
+        .join("\n");
+    const { text: sanitized, count: redactions } = redact(stripAnsi(bounded));
     const lines = sanitized.split("\n");
     const map = new Map();
     lines.forEach((line, i) => {
+        if (!line.trim())
+            return;
         for (const r of RULES) {
             const m = line.match(r.pattern);
             if (!m)
@@ -341,6 +378,10 @@ function analyze(raw) {
                 ex.occurrences++;
                 if (ex.evidence.length < MAX_EVIDENCE)
                     ex.evidence.push(ev);
+                continue;
+            }
+            if (map.size >= 200) {
+                truncated = true;
                 continue;
             }
             map.set(k, {
@@ -373,25 +414,41 @@ function analyze(raw) {
     findings = findings.filter((f) => !dropped.has(f.ruleId));
     const sev = { critical: 0, error: 1, warning: 2 };
     findings.sort((a, b) => sev[a.severity] - sev[b.severity] || b.confidence - a.confidence);
-    return { sanitized, redactions, findings, lineCount: lines.length };
+    return { sanitized, redactions, findings, lineCount: lines.length, truncated };
 }
 function compareLogs(before, after) {
-    const a = analyze(before).findings, b = analyze(after).findings;
+    const left = analyze(before), right = analyze(after);
+    const a = left.findings, b = right.findings;
     const ka = new Set(a.map((f) => f.id)), kb = new Set(b.map((f) => f.id));
     return {
+        truncated: left.truncated || right.truncated,
         introduced: b.filter((f) => !ka.has(f.id)),
         resolved: a.filter((f) => !kb.has(f.id)),
         persisting: b.filter((f) => ka.has(f.id)),
     };
 }
+// Detailed evidence and deduplication keys belong to the active local view only.
+function exportFindings(r) {
+    return r.findings.map((f, index) => ({
+        ...f,
+        id: f.ruleId + "|" + (index + 1),
+        location: f.location &&
+            /^[\w./\\-]{1,240}:\d{1,9}(?::\d{1,9})?$/.test(f.location) &&
+            !f.location.includes("..")
+            ? f.location
+            : undefined,
+        evidence: f.evidence.map((line) => /^L\d+/.exec(line)?.[0] ?? f.ruleId),
+    }));
+}
 function toJSON(r) {
     return JSON.stringify({
         tool: "DevRescue",
         version: 1,
-        generatedAt: new Date().toISOString(),
+        generatedAt: null,
+        truncated: !!r.truncated,
         redactions: r.redactions,
         lineCount: r.lineCount,
-        findings: r.findings,
+        findings: exportFindings(r),
     }, null, 2);
 }
 function toMarkdown(r) {
@@ -405,13 +462,15 @@ function toMarkdown(r) {
         `> Deterministic pattern-based suggestions. Review every command before running it.`,
         ``,
     ];
-    for (const f of r.findings) {
+    if (r.truncated)
+        out.push("Partial report: analysis limits reached.", "");
+    for (const f of exportFindings(r)) {
         out.push(`## ${f.title} (${f.severity}, ${Math.round(f.confidence * 100)}% confidence)`, ``, f.explanation, ``);
         if (f.location)
             out.push(`**Location:** \`${f.location}\``, ``);
         out.push(`**Evidence** (${f.occurrences}x):`, "```", ...f.evidence, "```", ``, `**Suggested commands:**`, "```sh", ...f.commands, "```", ``);
         if (f.warnings.length)
-            out.push(...f.warnings.map((w) => `> ⚠ ${w}`), ``);
+            out.push(...f.warnings.map((w) => `> Warning: ${w}`), ``);
     }
     return out.join("\n");
 }

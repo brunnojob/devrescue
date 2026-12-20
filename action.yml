@@ -1,14 +1,14 @@
-name: DevRescue 1.0
+name: DevRescue
 description: Turn a local CI log into sanitized diagnostic evidence and a job summary.
 author: brunnojob
 
 branding:
-  icon: tool
+  icon: activity
   color: green
 
 inputs:
   log-path:
-    description: Path to a UTF-8 text log (maximum 2 MiB).
+    description: Workspace UTF-8 log, no links or parent segments (2 MiB, 60000 lines, 16384 UTF-16 units per line).
     required: true
   fail-on-findings:
     description: Return a failure when a supported signature is detected.
@@ -19,7 +19,7 @@ runs:
   using: composite
   steps:
     - name: Set up Node.js
-      uses: actions/setup-node@v4
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
         node-version: '22'
 
@@ -46,21 +46,6 @@ runs:
         fi
 
         log_path="$DEVRESCUE_LOG_PATH"
-        if [[ "$log_path" != /* ]]; then
-          log_path="$GITHUB_WORKSPACE/$log_path"
-        fi
-
-        if [[ ! -f "$log_path" || ! -r "$log_path" ]]; then
-          echo "::error::The log must be a readable regular file."
-          exit 1
-        fi
-
-        size_bytes=$(wc -c < "$log_path")
-        if (( size_bytes > 2097152 )); then
-          echo "::error::The log exceeds the maximum size of 2 MiB."
-          exit 1
-        fi
-
         cli_path="$DEVRESCUE_ACTION_PATH/bin/devrescue.js"
         if [[ ! -f "$cli_path" ]]; then
           echo "::error::The release is missing bin/devrescue.js."
@@ -73,8 +58,5 @@ runs:
           options+=(--fail-on-findings)
         fi
 
-        # Append only the CLI's sanitized Markdown output, never the raw log.
-        # pipefail preserves the analyzer's failure exit code when using tee.
-        node "${options[@]}" \
-          | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-
+        # The CLI appends the report once and preserves the policy exit code.
+        node "${options[@]}"

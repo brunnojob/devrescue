@@ -82,8 +82,7 @@ export async function getAccess(q: Q, userId: string, refresh = false) {
           query: `query { viewer { databaseId sponsorshipsAsSponsor(first:100,activeOnly:false,maintainerLogins:["brunnojob"]) { nodes { isActive isOneTimePayment sponsorable { ... on User { login } ... on Organization { login } } } pageInfo { hasNextPage } } } }`,
         },
       );
-      if (!response.ok) throw new Error("Verification unavailable");
-      const result = githubResult.parse(await response.json());
+      const result = githubResult.parse(response);
       const viewer = result.data?.viewer;
       if (
         result.errors?.length ||

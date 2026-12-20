@@ -66,12 +66,12 @@ export function Shell({ children }: { children: ReactNode }) {
               </select>
             </label>
             <Button variant="outline" size="sm" asChild>
-              <a href={REPO} target="_blank" rel="noreferrer">
+              <a href={REPO} target="_blank" rel="noopener noreferrer">
                 GitHub
               </a>
             </Button>
             <Button size="sm" asChild>
-              <a href={SPONSOR} target="_blank" rel="noreferrer">
+              <a href={SPONSOR} target="_blank" rel="noopener noreferrer">
                 {" "}
                 {t("♥ Sponsor")}{" "}
               </a>

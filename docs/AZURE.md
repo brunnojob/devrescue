@@ -48,14 +48,14 @@ Grant only the deployment access needed for the existing App Service. In GitHub 
 
 Set `DEVRESCUE_API_URL` as a **repository variable** as well, so the Pages workflow can read it. None of these variables contains a database password or OAuth client secret. The deployment workflow builds the API and installs only `pg` at runtime. Server credentials remain in Azure settings.
 
-Run **Actions → Azure API → Run workflow** after configuring the existing app and OIDC. It is manual so missing Azure authorization cannot break normal CI or silently provision resources. Then run **GitHub Pages** again to bake the public API URL into the frontend. Pages is deployed automatically for subsequent web changes on `main`.
+Run **Actions → Azure API → Run workflow** from the protected main branch after configuring the existing app and OIDC. It is manual so missing Azure authorization cannot break normal CI or silently provision resources. Then run **GitHub Pages** again to bake the public API URL into the frontend. Pages is deployed automatically for subsequent web changes on `main`.
 
 ## 3. Verify the real integration
 
 1. `GET ${API_ORIGIN}/health` confirms only that Node is listening.
 2. `GET ${API_ORIGIN}/api/getSyncStatus` with origin `https://brunnojob.github.io` must return `db: "ready"`. This probes verified TLS and checks the existing schema.
 3. From Pages create a disposable test account, sign in, link GitHub, and start the trial or verify a sponsorship. Explicitly save a reviewed derived report, refresh, read it back, and delete only that test report. Confirm another test account cannot see it. Never upload a production incident or raw secret to test sync.
-4. Test sign-out, a blocked third-party-cookie browser, and an invalid OAuth completion. The app also supports a per-user bearer session held in tab-scoped `sessionStorage`; it is not a GitHub token or shared service credential. Same-origin script compromise can read this token, so do not embed untrusted scripts or unrelated apps on this Pages origin.
+4. Test sign-out, a blocked third-party-cookie browser, and an invalid OAuth completion. The app also supports a per-user bearer session held only in memory until sign-out or reload; it is not a GitHub token or shared service credential. Same-origin script compromise can read this token, so do not embed untrusted scripts or unrelated apps on this Pages origin.
 
 No secret enters `VITE_*`. Only the API base URL is public. CORS permits the configured frontend origin. POSTs require JSON, the allowed origin and, for authenticated changes, session-bound CSRF. Responses are non-cacheable. Request bodies are capped at 96 KiB; report payloads have tighter validation. API rate limits are an in-process basic guard, not a distributed abuse-protection service.
 

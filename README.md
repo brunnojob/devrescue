@@ -17,9 +17,9 @@ DevRescue isolates recognizable failures from build, runtime and CI logs, shows 
 
 ## What is included
 
-- **Log analysis:** grouped signatures, redacted evidence, available source locations, likely causes and commands to review.
+- **Log analysis:** grouped signatures, evidence references, available source locations, likely causes and commands to review.
 - **Diagnosis:** source excerpts supplied by the user, stack-specific hints and a step-by-step repair plan.
-- **Compare, checklist and history:** compare two logs, track manual checks, keep opt-in browser history, export Markdown/JSON.
+- **Compare, checklist and history:** compare two logs, track manual checks, keep opt-in in-memory history, export Markdown/JSON.
 - **Eight themes:** Graphite, Dim, Midnight, Forest, Light, Mint, Rose and Sandstone, plus English/Portuguese.
 - **Own account API:** email/password accounts, per-user sessions, CSRF, direct GitHub OAuth with PKCE and GitHub Sponsors verification.
 - **Azure sync:** explicitly upload a reviewed derived report to the existing PostgreSQL database; raw/full logs stay local.
@@ -67,10 +67,12 @@ The root CLI and Action use the repository troubleshooting engine. The web app i
 ## GitHub Action
 
 ```yaml
-- uses: actions/checkout@v4
+- uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+  with:
+    persist-credentials: false
 - name: Analyze an existing log
   if: always()
-  uses: brunnojob/devrescue@main # Pin a reviewed commit SHA in production.
+  uses: brunnojob/devrescue@57ad22588211cd3bb60c18e7fbdd70ab9bb7337d # 0.1.0 source snapshot
   with:
     log-path: ./ci.log
     fail-on-findings: 'false'
@@ -102,3 +104,21 @@ Database isolation and trial behavior are tested with PGlite, without touching p
 Redaction is pattern-based. Review every report before sharing or uploading it. Account features make explicit API calls; browser analysis itself does not send logs to a model or analytics service. See [limitations](docs/LIMITATIONS.md) and [security](SECURITY.md).
 
 Support maintenance through [GitHub Sponsors](https://github.com/sponsors/brunnojob). Hosted access retains the three-hour trial tied to a verified GitHub identity and sponsor access for monthly or confirmed one-time support. Server-side access checks protect report operations. The source and local CLI remain MIT licensed.
+
+## Limits and trust
+
+The root package is `@brunnodev/devrescue` 0.1.0. Registry availability is unconfirmed. With a reviewed checkout, run `npm pack`, then `npx --offline --yes --package ./brunnodev-devrescue-0.1.0.tgz devrescue --help`. The Action example above pins an earlier source snapshot. Replace it with the full reviewed release commit once available.
+
+- Root CLI and Action use 20 rules. Use `analyze -` for stdin, `compare before.log after.log` for changes, `doctor . --json` for repository checks and `fix .` for a preview. Only `fix . --apply ignore-env` changes the project. Use trusted, quiescent directories. Existing ignore files get an exclusive backup. The preview shows just the addition.
+- UTF-8 logs accept 2 MiB, 60,000 lines, 16,384 UTF-16 units per line and up to 200 groups. The root rejects excessive text and stops at the group cap. The browser and companion use 21 rules and flag partial results when line or group limits truncate input. See [limits](docs/LIMITATIONS.md).
+- Exit codes are 0 on success, 1 for findings with `--fail-on-findings` and 2 for invalid input, options or operation. Use the runner's own result for build status. Heuristics cannot replace an audit or SAST.
+- The local CLI has no network client, telemetry or child process. Installing Node, packages or Actions can require network access. Analysis writes to stdout and appends Markdown once if `GITHUB_STEP_SUMMARY` is set. Treat reports, paths and filenames as sensitive. Reports omit raw evidence. Root JSON keeps `sanitizedLog` empty. The web and companion exports use rule and ordinal IDs, line references and `generatedAt: null` for reproducibility.
+- Hosted account checks use the configured API. No logs or source excerpts are synced. Only send a reviewed summary using the explicit upload control. Current analysis state and opt-in history stay in memory. Clear drops local input, results, history and checks. Old browser data, downloaded files and cloud reports require separate deletion.
+
+### CLI comparison and patch migration
+
+`compare` uses the original logs. Paths such as `src/ação.ts` and `src/[id].ts` can appear as `[path omitted]` in reports. Grouping and comparison use private identities in memory. A saved JSON report with omitted paths cannot reconstruct those identities.
+
+`doctor --json` and the `fix` preview now emit patches with `version: 1`, `operation: "append"`, `id`, `file`, `exists`, `beforeHash` and `delta`. The delta is just the text to append. Never replace the file with it. Update consumers that read `before` or `after`. The local `applyPatch(root, patch)` helper checks file presence, SHA-256 of the original UTF-8 bytes and the exact allowed addition. It also accepts fully matching legacy snapshots. Unknown versions, mixed formats and stale or altered patches are rejected. The CLI recalculates the proposal when you run `fix . --apply ignore-env`.
+
+See [security and minimum permissions](SECURITY.md) before using unfamiliar repositories, logs or account services.

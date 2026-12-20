@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import portuguese from "./translations-pt.json";
 export type Language = "en" | "pt";
 export const THEMES = [
@@ -26,29 +26,17 @@ const Preferences = createContext({
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [language, setLanguage] = useState<Language>("en");
   const [theme, setTheme] = useState<Theme>("graphite");
-  const [ready, setReady] = useState(false);
   useEffect(() => {
-    const savedLanguage = localStorage.getItem("devrescue.language");
-    const savedTheme = localStorage.getItem("devrescue.theme");
-    if (savedLanguage === "pt" || savedLanguage === "en") setLanguage(savedLanguage);
-    if (THEMES.some((value) => value === savedTheme)) setTheme(savedTheme as Theme);
-    setReady(true);
-  }, []);
-  useEffect(() => {
-    if (!ready) return;
     document.documentElement.lang = language === "pt" ? "pt-BR" : "en";
     document.documentElement.dataset["theme"] = theme;
     document.documentElement.classList.toggle(
       "dark",
       !["light", "mint", "rose", "sandstone"].includes(theme),
     );
-    localStorage.setItem("devrescue.language", language);
-    localStorage.setItem("devrescue.theme", theme);
-  }, [language, theme, ready]);
+  }, [language, theme]);
+  const t = useCallback((text: string) => translate(text, language), [language]);
   return (
-    <Preferences.Provider
-      value={{ language, theme, setLanguage, setTheme, t: (text) => translate(text, language) }}
-    >
+    <Preferences.Provider value={{ language, theme, setLanguage, setTheme, t }}>
       {children}
     </Preferences.Provider>
   );

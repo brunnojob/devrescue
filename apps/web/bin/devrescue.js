@@ -2,7 +2,9 @@
 
 // Works in both CommonJS and ESM repositories. No installed runtime dependencies.
 async function main() {
-  const { open } = await import("node:fs/promises");
+  const { open, lstat } = await import("node:fs/promises");
+  const { constants } = await import("node:fs");
+  const path = await import("node:path");
   const { TextDecoder } = await import("node:util");
   const { analyze, toJSON, toMarkdown } = await import("./analyzer.cjs");
   const args = process.argv.slice(2);
@@ -11,7 +13,7 @@ async function main() {
 
   if (args.length === 1 && ["--help", "-h"].includes(args[0])) {
     process.stdout.write(
-      `${usage}\nExit codes: 0 success, 1 findings with --fail-on-findings, 2 invalid input or read error.\n`,
+      `${usage}\n2 MiB UTF-8. Up to 60000 lines, 16384 UTF-16 units per line and 200 groups.\nExit codes: 0 success, 1 findings with --fail-on-findings, 2 invalid input or read error.\n`,
     );
     return;
   }
@@ -29,7 +31,22 @@ async function main() {
   }
 
   const maxBytes = 2 * 1024 * 1024;
-  const handle = await open(file, "r");
+  if (
+    file.split(/[\\/]/).includes("..") ||
+    /^(?:[\\/]{2}|[A-Za-z]:(?![\\/]))/.test(file) ||
+    (process.platform !== "win32" && /^(?:[A-Za-z]:|\\)/.test(file)) ||
+    (process.platform === "win32" && file.replace(/^[A-Za-z]:/, "").includes(":"))
+  )
+    throw Error("Unsafe path.");
+  for (let p = path.resolve(file); p !== path.dirname(p); p = path.dirname(p)) {
+    if (process.platform === "darwin" && ["/var", "/tmp", "/etc"].includes(p)) continue;
+    if ((await lstat(p)).isSymbolicLink()) throw Error("No symlinks allowed.");
+  }
+  if (!(await lstat(file)).isFile()) throw Error("Expected regular file.");
+  const handle = await open(
+    file,
+    constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0),
+  );
   let raw;
   try {
     const stat = await handle.stat();
@@ -54,27 +71,13 @@ async function main() {
   }
 
   const result = analyze(raw);
-  // Escape untrusted evidence for Markdown; never include the full log.
-  const escape = (value) =>
-    value
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/`/g, "\uff40");
-  const markdownResult = {
-    ...result,
-    findings: result.findings.map((finding) => ({
-      ...finding,
-      location: finding.location ? escape(finding.location) : undefined,
-      evidence: finding.evidence.map(escape),
-    })),
-  };
-  process.stdout.write(
-    `${flags.includes("--json") ? toJSON(result) : toMarkdown(markdownResult)}\n`,
-  );
+  process.stdout.write((flags.includes("--json") ? toJSON(result) : toMarkdown(result)) + "\n");
   if (flags.includes("--fail-on-findings") && result.findings.length) process.exitCode = 1;
 }
 
+process.stdout.on("error", (e) => {
+  if (e.code !== "EPIPE") process.exitCode = 2;
+});
 main().catch((error) => {
   // File-system messages can contain user-controlled paths; never echo them.
   const safeCodes = new Set(["ENOENT", "EACCES", "EISDIR", "ENOTDIR", "EPERM", "ELOOP"]);

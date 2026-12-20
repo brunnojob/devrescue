@@ -1,9 +1,11 @@
 import { translate, usePreferences } from "@/lib/preferences";
 import { createFileRoute } from "@tanstack/react-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useRef, useMemo, useState } from "react";
 import { Shell } from "@/components/Shell";
 import {
   analyze,
+  MAX_BYTES,
+  validateText,
   compareLogs,
   toJSON,
   toMarkdown,
@@ -45,9 +47,46 @@ interface HistItem {
   sanitized: string;
   count: number;
 }
-const HKEY = "devrescue.history",
-  OKEY = "devrescue.historyOptIn",
-  CKEY = "devrescue.checklist";
+function acceptText(value: string, set: (value: string) => void, limit = MAX_BYTES) {
+  validateText(value);
+  if (limit < MAX_BYTES && new TextEncoder().encode(value).length > limit) throw Error();
+  set(value);
+}
+
+function useTextInput(set: (value: string) => void, limit = MAX_BYTES) {
+  const request = useRef(0);
+  const { t } = usePreferences();
+  const warn = () =>
+    alert(
+      t(
+        limit === MAX_BYTES
+          ? "Choose UTF-8 text up to 2 MiB."
+          : "Choose UTF-8 source up to 256 KiB.",
+      ),
+    );
+  function update(value: string) {
+    request.current++;
+    try {
+      acceptText(value, set, limit);
+    } catch {
+      warn();
+    }
+  }
+  async function upload(e: React.ChangeEvent<HTMLInputElement>) {
+    const id = ++request.current;
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > limit) throw Error();
+      const text = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      if (id === request.current && e.target.isConnected) acceptText(text, set, limit);
+    } catch {
+      if (id === request.current && e.target.isConnected) warn();
+    }
+  }
+  return { update, upload };
+}
 
 function download(name: string, text: string, type: string) {
   const a = document.createElement("a");
@@ -75,32 +114,26 @@ function Index() {
   const { t } = usePreferences();
   const [tab, setTab] = useState<Tab>("analyze");
   const [input, setInput] = useState("");
-  const [submitted, setSubmitted] = useState("");
+  const [result, setResult] = useState<ReturnType<typeof analyze> | null>(null);
+  const [revision, setRevision] = useState(0);
+  const [done, setDone] = useState<Record<string, boolean>>({});
   const [optIn, setOptIn] = useState(false);
   const [history, setHistory] = useState<HistItem[]>([]);
   const clearProtected = useCallback(() => {
     setInput("");
-    setSubmitted("");
+    setResult(null);
+    setHistory([]);
+    setDone({});
+    setOptIn(false);
+    setRevision((v) => v + 1);
     setTab("analyze");
   }, []);
-  useEffect(() => {
-    setOptIn(localStorage.getItem(OKEY) === "1");
-    try {
-      setHistory(JSON.parse(localStorage.getItem(HKEY) || "[]"));
-    } catch {
-      /* ignore */
-    }
-  }, []);
-  const saveHist = (h: HistItem[]) => {
-    setHistory(h);
-    localStorage.setItem(HKEY, JSON.stringify(h));
-  };
-  const result = useMemo(() => (submitted ? analyze(submitted) : null), [submitted]);
-
+  const saveHist = setHistory;
   const run = (text = input) => {
-    setSubmitted(text);
+    if (!text) return clearProtected();
+    const r = analyze(text);
+    setResult(r);
     if (optIn && text.trim()) {
-      const r = analyze(text);
       saveHist(
         [
           {
@@ -117,7 +150,7 @@ function Index() {
   };
   const toggleOpt = (v: boolean) => {
     setOptIn(v);
-    localStorage.setItem(OKEY, v ? "1" : "0");
+    if (!v) setHistory([]);
   };
 
   return (
@@ -136,7 +169,7 @@ function Index() {
             <p className="mt-2 max-w-2xl text-muted-foreground">
               {" "}
               {t(
-                "Rule-based analysis that runs in your browser. Secrets are redacted before anything is shown or exported. Nothing you paste is executed or uploaded. It aims to save debugging time — it can't promise to solve every issue.",
+                "Local analysis uses 21 rules. Logs accept 2 MiB, 60,000 lines, 16,384 UTF-16 units per line and 200 groups. Redaction can miss secrets. Review exports and suggested commands.",
               )}{" "}
             </p>
           </div>
@@ -164,10 +197,19 @@ function Index() {
           ))}
         </div>
         {tab === "analyze" && (
-          <Analyze input={input} setInput={setInput} run={run} result={result} />
+          <Analyze
+            key={revision}
+            input={input}
+            setInput={(value) => {
+              setInput(value);
+              setResult(null);
+            }}
+            run={run}
+            result={result}
+          />
         )}
         {tab === "compare" && <Compare />}
-        {tab === "checklist" && <Checklist />}
+        {tab === "checklist" && <Checklist done={done} setDone={setDone} />}
         {tab === "history" && (
           <History
             optIn={optIn}
@@ -177,7 +219,7 @@ function Index() {
             result={result}
             open={(h) => {
               setInput(h.sanitized);
-              setSubmitted(h.sanitized);
+              setResult(analyze(h.sanitized));
               setTab("analyze");
             }}
           />
@@ -199,6 +241,7 @@ function Analyze({
   result: ReturnType<typeof analyze> | null;
 }) {
   const { t, language } = usePreferences();
+  const log = useTextInput(setInput);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Category | "all">("all");
   const [sev, setSev] = useState<Severity | "all">("all");
@@ -226,7 +269,7 @@ function Analyze({
             onChange={(e) => {
               const s = SAMPLES[e.target.value];
               if (s) {
-                setInput(s);
+                log.update(s);
                 run(s);
               }
             }}
@@ -239,22 +282,13 @@ function Analyze({
           <label className="cursor-pointer rounded border border-border px-3 py-1 text-sm hover:border-primary">
             {" "}
             {t("Upload")}{" "}
-            <input
-              type="file"
-              accept=".log,.txt,text/*"
-              className="hidden"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (f) setInput(await f.text());
-                e.target.value = "";
-              }}
-            />
+            <input type="file" accept=".log,.txt,text/*" className="hidden" onChange={log.upload} />
           </label>
         </div>
         <textarea
           aria-label={t("Log input")}
           value={input}
-          onChange={(e) => setInput(e.target.value)}
+          onChange={(e) => log.update(e.target.value)}
           placeholder={t("Paste build, runtime, CI, or terminal output here…")}
           className="min-h-[380px] flex-1 resize-y rounded border border-input bg-background p-3 font-mono text-xs outline-none focus:border-primary"
           spellCheck={false}
@@ -266,7 +300,7 @@ function Analyze({
           </Btn>
           <Btn
             onClick={() => {
-              setInput("");
+              log.update("");
               run("");
             }}
           >
@@ -286,6 +320,9 @@ function Analyze({
           </div>
         ) : (
           <>
+            {result.truncated && (
+              <p role="alert">{t("Partial report. Analysis limits reached.")}</p>
+            )}
             {plan?.nextAction && (
               <section
                 aria-label={t("Next action")}
@@ -388,7 +425,8 @@ function Analyze({
                 {t("Sanitized log preview")}{" "}
               </summary>
               <pre className="mt-2 max-h-72 overflow-auto font-mono text-xs">
-                {result.sanitized}
+                {result.sanitized.slice(0, 65536)}
+                {result.sanitized.length > 65536 ? "…" : ""}
               </pre>
             </details>
           </>
@@ -402,6 +440,7 @@ function FindingCard({ f, byId }: { f: Finding | Diagnosis; byId: Map<string, Di
   const { t, language } = usePreferences();
   const d = "fix" in f ? f : null;
   const [source, setSource] = useState("");
+  const code = useTextInput(setSource, 256 * 1024);
   const [showSource, setShowSource] = useState(false);
   const hints = d && source ? sourceHints(d, source) : [];
   const excerpt = d?.line && source ? sourceExcerpt(source, d.line) : [];
@@ -480,11 +519,11 @@ function FindingCard({ f, byId }: { f: Finding | Diagnosis; byId: Map<string, Di
                 type="file"
                 aria-label={t("Upload source file")}
                 className="block text-xs"
-                onChange={(e) => void e.target.files?.[0]?.text().then(setSource)}
+                onChange={code.upload}
               />
               <textarea
                 value={source}
-                onChange={(e) => setSource(e.target.value)}
+                onChange={(e) => code.update(e.target.value)}
                 placeholder={t("…or paste the file content. It stays in your browser.")}
                 className="h-28 w-full rounded border border-border bg-background p-2 font-mono text-xs"
               />
@@ -563,13 +602,28 @@ function Compare() {
             <textarea
               aria-label={`${l} log`}
               value={v as string}
-              onChange={(e) => (s as (x: string) => void)(e.target.value)}
+              onChange={(e) => {
+                try {
+                  acceptText(e.target.value, s as (x: string) => void);
+                  setRes(null);
+                } catch {
+                  alert(t("Choose UTF-8 text up to 2 MiB."));
+                }
+              }}
               className="mt-2 h-48 w-full rounded border border-input bg-background p-2 font-mono text-xs outline-none focus:border-primary"
             />
           </label>
         ))}
       </div>
-      <Btn primary onClick={() => setRes(compareLogs(a, b))} disabled={!a.trim() && !b.trim()}>
+      <Btn
+        primary
+        onClick={() => {
+          const comparison = compareLogs(a, b);
+          if (comparison.truncated) alert(t("Partial report. Analysis limits reached."));
+          setRes(comparison);
+        }}
+        disabled={!a.trim() && !b.trim()}
+      >
         {" "}
         {t("Compare logs")}{" "}
       </Btn>
@@ -596,20 +650,17 @@ const CHECKS: [string, string][] = [
   ["Git state clean", "git status"],
   ["Network / proxy", "env | grep -i proxy"],
 ];
-function Checklist() {
+function Checklist({
+  done,
+  setDone,
+}: {
+  done: Record<string, boolean>;
+  setDone: (next: Record<string, boolean>) => void;
+}) {
   const { t } = usePreferences();
-  const [done, setDone] = useState<Record<string, boolean>>({});
-  useEffect(() => {
-    try {
-      setDone(JSON.parse(localStorage.getItem(CKEY) || "{}"));
-    } catch {
-      /* ignore */
-    }
-  }, []);
   const toggle = (k: string) => {
     const n = { ...done, [k]: !done[k] };
     setDone(n);
-    localStorage.setItem(CKEY, JSON.stringify(n));
   };
   const n = CHECKS.filter(([k]) => done[k]).length;
   return (
@@ -623,7 +674,6 @@ function Checklist() {
           className="ml-auto"
           onClick={() => {
             setDone({});
-            localStorage.removeItem(CKEY);
           }}
         >
           {" "}
@@ -680,9 +730,9 @@ function History({
             onChange={(e) => toggleOpt(e.target.checked)}
             className="accent-primary"
           />{" "}
-          {t("Save sanitized sessions in this browser")}{" "}
+          {t("Keep sanitized sessions in memory")}{" "}
         </label>
-        <span className="text-xs text-muted-foreground"> {t("Stored in this browser only.")} </span>
+        <span className="text-xs text-muted-foreground"> {t("Cleared on reload.")} </span>
         <Btn
           className="ml-auto"
           disabled={!history.length}
@@ -698,7 +748,7 @@ function History({
         <div className="panel p-6 text-center text-sm text-muted-foreground">
           {optIn
             ? t("No sessions yet. Run an analysis.")
-            : t("History is off. Enable it to keep sanitized sessions locally.")}
+            : t("History is off. Enable it for this page session.")}
         </div>
       )}
       {history.map((h) => (

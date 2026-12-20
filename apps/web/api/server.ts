@@ -1,3 +1,4 @@
+import { parseJson, serviceUrl } from "../src/lib/http";
 import { createServer, type IncomingMessage } from "node:http";
 import { pathToFileURL } from "node:url";
 import { requestContext } from "./rpc";
@@ -8,9 +9,9 @@ type Endpoint = { (options?: { data: never }): Promise<unknown>; httpMethod: str
 const endpoints: Record<string, Endpoint> = { ...sync, ...access };
 const MAX_BODY = 96 * 1024;
 export function frontendUrl() {
-  const site = new URL(process.env["PUBLIC_SITE_URL"] || "https://brunnojob.github.io/devrescue/");
-  if (site.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(site.hostname))
-    throw Error("Frontend must use HTTPS");
+  const site = serviceUrl(
+    process.env["PUBLIC_SITE_URL"] || "https://brunnojob.github.io/devrescue/",
+  );
   return site;
 }
 export function oauthReturn(url: URL) {
@@ -32,14 +33,13 @@ async function readBody(req: IncomingMessage) {
     if (size > MAX_BODY) throw Object.assign(Error("Request too large"), { status: 413 });
     chunks.push(bytes);
   }
-  const value = Buffer.concat(chunks).toString("utf8");
-  return value ? JSON.parse(value) : {};
+  return size ? parseJson(Buffer.concat(chunks)) : {};
 }
 export function createApiServer() {
+  const allowed = frontendUrl().origin;
   const rate = new Map<string, { start: number; count: number }>();
   return createServer(async (req, res) => {
     const origin = req.headers.origin;
-    const allowed = frontendUrl().origin;
     res.setHeader("cache-control", "no-store");
     res.setHeader("x-content-type-options", "nosniff");
     res.setHeader("referrer-policy", "no-referrer");
@@ -61,7 +61,13 @@ export function createApiServer() {
       res.end();
       return;
     }
-    const url = new URL(req.url || "/", process.env["API_ORIGIN"] || "http://127.0.0.1");
+    let url: URL;
+    try {
+      if (!req.url?.startsWith("/") || /^\/[/\\]/.test(req.url)) throw Error();
+      url = new URL(req.url, "http://127.0.0.1");
+    } catch {
+      return send(400, { error: "Invalid request" });
+    }
     if (url.pathname === "/health" && req.method === "GET")
       return send(200, { status: "ok", service: "devrescue-api" });
     if (url.pathname === "/api/public/github/return" && req.method === "GET") {
@@ -72,7 +78,11 @@ export function createApiServer() {
     }
     const key = req.socket.remoteAddress || "unknown",
       now = Date.now();
-    for (const [ip, entry] of rate) if (now - entry.start > 60000) rate.delete(ip);
+    for (const [ip, entry] of rate) {
+      if (now - entry.start <= 60000) break;
+      rate.delete(ip);
+    }
+    if (!rate.has(key) && rate.size >= 10000) return send(429, { error: "Too many requests" });
     const entry = rate.get(key) || { start: now, count: 0 };
     entry.count++;
     rate.set(key, entry);
@@ -87,7 +97,10 @@ export function createApiServer() {
     if (req.method === "POST" && origin !== allowed) return send(403, { error: "Origin required" });
     if (
       req.method === "POST" &&
-      !String(req.headers["content-type"] || "").startsWith("application/json")
+      String(req.headers["content-type"] || "")
+        .split(";")[0]
+        ?.trim()
+        .toLowerCase() !== "application/json"
     )
       return send(415, { error: "JSON required" });
     try {
@@ -116,7 +129,7 @@ export function createApiServer() {
       send(200, payload);
     } catch (error) {
       const e = error as { status?: number; name?: string };
-      send(e.status ?? (e.name === "ZodError" || e.name === "SyntaxError" ? 400 : 500), {
+      send(e.status === 413 ? 413 : e.name === "ZodError" || e.name === "SyntaxError" ? 400 : 500, {
         error: e.status === 413 ? "Request too large" : "Request failed",
       });
     }

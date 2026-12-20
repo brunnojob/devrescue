@@ -3,16 +3,46 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  id-token: write
 concurrency:
   group: azure-api
   cancel-in-progress: false
 jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm test && npm run api:build
+        working-directory: apps/web
+      - name: Install API runtime dependencies
+        run: |
+          cp ../package-lock.json .
+          npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: apps/web/api-dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: api-runtime
+          path: apps/web/api-dist
+          if-no-files-found: error
+          retention-days: 1
   deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     environment: azure-api
     steps:
-      - uses: actions/checkout@v4
       - name: Verify existing Azure deployment configuration
         env:
           CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
@@ -26,24 +56,16 @@ jobs:
               exit 1
             fi
           done
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
-      - run: npm ci
-        working-directory: apps/web
-      - run: npm test && npm run api:build
-        working-directory: apps/web
-      - name: Install API runtime dependencies
-        run: npm install --omit=dev --no-audit --no-fund
-        working-directory: apps/web/api-dist
-      - uses: azure/login@v2
+          name: api-runtime
+          path: apps/web/api-dist
+      - uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-      - uses: azure/webapps-deploy@v3
+      - uses: azure/webapps-deploy@02a81bead70021f5284939794bcec79c271ab383 # v3.0.8
         with:
           app-name: ${{ vars.AZURE_WEBAPP_NAME }}
           package: apps/web/api-dist
@@ -51,5 +73,7 @@ jobs:
         env:
           API_URL: ${{ vars.DEVRESCUE_API_URL }}
         run: |
-          test -n "$API_URL"
-          curl --fail --retry 8 --retry-delay 10 --retry-all-errors "${API_URL%/}/health"
+          set -euo pipefail
+          [[ "$API_URL" =~ ^https://[a-zA-Z0-9][a-zA-Z0-9.-]+/?$ ]]
+          curl --proto '=https' --silent --show-error --fail --output /dev/null \
+            --max-time 20 --max-filesize 4096 --retry 8 --retry-delay 10 --retry-all-errors "${API_URL%/}/health"

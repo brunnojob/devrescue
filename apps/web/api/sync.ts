@@ -29,8 +29,7 @@ const fail = (e: unknown) => {
     "Access setup pending",
     "Trial ended or GitHub sponsorship not verified",
   ];
-  if (!safe.includes(msg))
-    console.error("devrescue: request failed", (e as { code?: string }).code ?? "");
+  if (!safe.includes(msg)) console.error("devrescue: request failed");
   return {
     ok: false as const,
     error: safe.includes(msg) ? msg : e instanceof z.ZodError ? "Invalid input" : "Request failed",

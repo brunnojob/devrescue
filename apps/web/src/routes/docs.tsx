@@ -74,13 +74,13 @@ function Docs() {
         <S t={t("Privacy & history")}>
           {" "}
           {t(
-            "Analysis is offline. Session history is off by default; when enabled it is stored in this browser's localStorage and can be deleted per item or cleared. Exports (JSON/Markdown) contain only sanitized text.",
+            "Analysis runs locally. Optional history stays in page memory. Clear discards input, results, checks and history. Downloads and cloud reports are separate. Exports can contain sensitive file paths.",
           )}{" "}
         </S>
         <S t={t("Optional account sync")}>
           {" "}
           {t(
-            "Analysis always runs in your browser. If the server has database credentials and the DevRescue tables are installed, you can sign in and explicitly upload a sanitized summary (findings and short redacted evidence — never the log itself). The server re-redacts it, stores it per account, and lets you delete it. Database credentials live only on the server; the History tab shows the real server state.",
+            "Hosted access requires the account API. Review and explicitly upload a summary with rule names, counts and line numbers. Logs, source code and paths stay local. Delete remote reports separately.",
           )}{" "}
         </S>
         <S t={t("Hosted trial & sponsorship")}>
