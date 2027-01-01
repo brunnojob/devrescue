@@ -1,0 +1,5 @@
+[+] Running 2/3
+ ✔ Network demo_default  Created
+ ✔ Container demo-db-1   Started
+ ⠿ Container demo-web-1  Error
+Error response from daemon: driver failed programming external connectivity on endpoint demo-web-1 (a1b2c3): Bind for 0.0.0.0:8080 failed: port is already allocated

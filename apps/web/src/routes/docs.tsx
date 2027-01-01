@@ -61,7 +61,7 @@ function Docs() {
         <S t={t("Detected categories")}>
           {" "}
           {t(
-            "TypeScript diagnostics (file:line:col + TS code), Python tracebacks and missing modules, npm ERESOLVE and missing scripts, ENOSPC, EADDRINUSE, out-of-memory, Docker daemon and socket permission, PostgreSQL connection and migration errors, Git merge conflicts, DNS/TLS/timeouts, and test failures.",
+            "TypeScript diagnostics (file:line:col + TS code), Python tracebacks and missing modules, npm ERESOLVE and missing scripts, ENOSPC, EADDRINUSE, out-of-memory, Docker daemon, socket permission, build and Compose failures, PostgreSQL connection and migration errors, Git merge conflicts, DNS/TLS/timeouts, and test failures.",
           )}{" "}
         </S>
         <S t={t("Safety")}>

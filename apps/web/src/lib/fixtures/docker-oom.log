@@ -1,0 +1,2 @@
+#6 [builder 4/6] RUN npm run build
+#6 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 137

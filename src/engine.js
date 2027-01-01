@@ -171,7 +171,8 @@ export const rules = [
   rule('permission', /EACCES|permission denied/i, 'Access was denied', 'The process lacks access to a path or socket.', ['Check the reported path, owner and current user.', 'Fix the specific permission; avoid sudo installs and chmod 777.']),
   rule('docker', /Cannot connect to the Docker daemon|docker daemon is not running/i, 'Docker daemon is unavailable', 'Docker is stopped or the configured context/socket is wrong.', ['docker context show', 'docker info', 'Start Docker and check the selected context.'], 'containers'),
   rule('docker-platform', /no matching manifest for|exec format error/i, 'Container architecture mismatch', 'The image or executable may target another OS/CPU.', ['docker version', 'Inspect image architecture and build for the target platform.'], 'containers'),
-  rule('docker-build', /\bERROR\s+\[[^\]\r\n]{1,120}\]\s+(?:RUN|COPY|ADD)\b|executor failed running\b|process\s+"[^"\r\n]{1,512}"\s+did not complete successfully:\s+exit code:\s*[1-9]\d*|The command '.{1,512}' returned a non-zero code:\s*[1-9]\d*|^(?:#\d+\s+)?(?:ERROR:\s*)?failed to solve(?: with frontend [^:\r\n]{1,120})?:\s+\S|^COPY failed:\s+(?:file not found|.+(?:no such file or directory|file does not exist))|^#\d+\s+ERROR:\s+.*no space left on device/i, 'Docker build stage failed', 'Docker reported a failed build step or solve. Review the failing instruction and preceding output; a non-zero exit alone does not establish its cause.', ['docker build --progress=plain --target <stage> .', 'Review the failing Dockerfile stage, base image tools, and preceding build output before rebuilding.'], 'containers'),
+  rule('docker-build', /\bERROR\s+\[[^\]\r\n]{1,120}\]\s+(?:RUN|COPY|ADD)\b|executor failed running\b|process\s+"[^"\r\n]{1,512}"\s+did not complete successfully:\s+exit code:\s*[1-9]\d*|The command '.{1,512}' returned a non-zero code:\s*[1-9]\d*|^(?:#\d+\s+)?(?:ERROR:\s*)?failed to solve(?: with frontend [^:\r\n]{1,120})?:\s+\S|^(?:#\d+\s+)?(?:ERROR:\s*)?COPY failed:\s+(?:file not found|.+(?:no such file or directory|file does not exist))|^#\d+\s+ERROR:\s+.*no space left on device/i, 'Docker build stage failed', 'Docker reported a failed build step or solve. Review the failing instruction and preceding output; a non-zero exit alone does not establish its cause.', ['docker build --progress=plain --target <stage> .', 'Review the failing Dockerfile stage, base image tools, and preceding build output before rebuilding.'], 'containers'),
+  rule('docker-port', /\bBind for \S+ failed:\s*port is already allocated\b|\bdriver failed programming external connectivity\b[^\r\n]{0,512}\bport is already allocated\b|^Error:.*\bport is already allocated\b|^port is already allocated$/i, 'Docker port is already allocated', 'A published container port is already bound on the host, often by another container or a local service. Compose may have started other services before this one failed.', ['docker ps --format "table {{.Names}}\\t{{.Ports}}"', 'Confirm which process or container owns the port, then stop it or change the host side of the port mapping and restart.'], 'containers'),
   rule('db-auth', /password authentication failed|SQLSTATE\W*28P01|Access denied for user\b/i, 'Database authentication failed', 'The server rejected the database identity. MySQL also checks the client host.', ['Check server-side secret configuration, username and allowed client host.', 'Never put database credentials in browser code or logs.'], 'database'),
   rule('db-migration', /relation .{1,512} does not exist|SQLSTATE\W*42P01|P3009|P3018/i, 'Schema or migration state mismatch', 'The connected database may lack a required relation or have a failed migration.', ['Check the target database and migration status.', 'Back up data and review pending migrations before applying them.'], 'database'),
   rule('db-connect', /\bECONNREFUSED\b.{0,512}?(?:[:\s])(?:5432|3306)\b|could not connect to server|remaining connection slots|too many clients/i, 'Database connection unavailable', 'Check database reachability, firewall, pool limits and server state.', ['Verify the server and TLS settings from the backend host.', 'Inspect pool usage and network rules without opening public access.'], 'database'),
@@ -224,7 +225,7 @@ function exportPath(name) {
 }
 function findingKey({id, location, title}) {
   const parts = [id, location?.file, location?.line];
-  if (id === 'typescript' || id === 'node-exception') parts.push(title);
+  if (id === 'typescript' || id === 'node-exception' || id === 'docker-port') parts.push(title);
   return JSON.stringify(parts);
 }
 // tsc repeats the same code at many lines of one file. Those diagnostics are
@@ -255,6 +256,9 @@ function comparisonKey(finding) {
   if (!key) throw new Error('Compare the original logs to distinguish omitted paths.');
   return key;
 }
+function dockerPort(line) {
+  return /\bBind for \S+:(\d{1,5}) failed:\s*port is already allocated\b/i.exec(line)?.[1] ?? null;
+}
 function dockerBuildDetails(line, base) {
   if (/no space left on device/i.test(line)) {
     return {
@@ -263,7 +267,7 @@ function dockerBuildDetails(line, base) {
       steps: ['Inspect Docker storage with docker system df and check available disk space and inodes on the builder.', 'Review what is consuming space before deleting or pruning anything.'],
     };
   }
-  if (/^COPY failed:.*(?:file not found|no such file or directory|file does not exist)|failed to (?:calculate checksum|compute cache key).*?(?:not found|no such file or directory)/i.test(line)) {
+  if (/COPY failed:.*(?:file not found|no such file or directory|file does not exist)|failed to (?:calculate checksum|compute cache key).*?(?:not found|no such file or directory)/i.test(line)) {
     return {
       title: 'Docker build source missing',
       cause: 'Docker could not find an input referenced by its build context or COPY instruction.',
@@ -651,9 +655,10 @@ export function analyze(input) {
       const cpp = r.id === 'cpp-compiler' && match;
       let location = cpp ? {file: cpp[1], line: Number(cpp[2]), column: Number(cpp[3])}
         : loc ? {file: loc[1], line: Number(loc[2] || loc[4]), column: Number(loc[3] || loc[5] || 1)} : (r.id.startsWith('python-') ? pythonLocation : null);
-      if (r.category === 'database') {
-        // "127.0.0.1:5432" is a host and port, not a source location. Without it,
-        // repeated connection retries collapse into one summary item.
+      if (r.category === 'database' || r.id === 'docker-port') {
+        // "127.0.0.1:5432" and "0.0.0.0:8080" are host and port, not a source
+        // location. Repeated connection retries collapse into one summary item;
+        // docker-port keeps separate ports apart through its title.
         location = null;
       } else if (r.id === 'go-build') {
         const header = /^# (\S+)(?: \[(\S+)\])?$/.exec(lines[i-1]);
@@ -804,7 +809,9 @@ export function analyze(input) {
           if (repeated) continue;
         }
       }
+      const boundPort = r.id === 'docker-port' ? dockerPort(line) : null;
       const detail = r.id === 'docker-build' ? dockerBuildDetails(line, r)
+        : r.id === 'docker-port' && boundPort ? {...r, title: `Docker port ${boundPort} is already allocated`}
         : r.id === 'typescript' ? typescriptDetails(line, r)
         : r.id === 'python-import' ? pythonImportDetails(line, r)
         : r.id === 'rust-compiler' ? rustDetails(lines, i, match[1] || match[5], r)

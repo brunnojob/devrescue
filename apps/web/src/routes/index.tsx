@@ -175,7 +175,7 @@ function Index() {
             <p className="mt-2 max-w-2xl text-muted-foreground">
               {" "}
               {t(
-                "Local analysis uses 21 rules. Logs accept 2 MiB, 60,000 lines, 16,384 UTF-16 units per line and 200 groups. Redaction can miss secrets. Review exports and suggested commands.",
+                "Local analysis uses 25 rules. Logs accept 2 MiB, 60,000 lines, 16,384 UTF-16 units per line and 200 groups. Redaction can miss secrets. Review exports and suggested commands.",
               )}{" "}
             </p>
           </div>
