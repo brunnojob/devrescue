@@ -829,6 +829,30 @@ export function markdown(report) {
     `## ${safe(f.title)}`, `${f.location ? `${safe(f.location.file).replace(/[^a-zA-Z0-9 .\/-]/g,c=>'&#'+c.charCodeAt(0)+';')}:${f.location.line} · ` : ''}Log line ${f.logLine} · ${f.occurrences} occurrence(s)`, '', `> ${safe(f.evidence)}`, '', safe(f.cause), '', ...f.steps.map(s=>`- ${safe(s)}`), ''
   ]), ...(report.hiddenFindings ? [`_${report.hiddenFindings} more grouped finding(s) hidden by --top. Run without --top to see all._`, ''] : [])].join('\n');
 }
+export function summaryLine(report) {
+  const findings = report.findings ?? [];
+  const total = findings.reduce((sum, f) => sum + (f.occurrences ?? 1), 0);
+  const signatures = findings.length;
+  let topCategory = 'none';
+  if (signatures > 0) {
+    const counts = new Map();
+    for (const f of findings) {
+      const cat = f.category || 'unknown';
+      const entry = counts.get(cat) ?? {occurrences: 0, groups: 0};
+      entry.occurrences += f.occurrences ?? 1;
+      entry.groups += 1;
+      counts.set(cat, entry);
+    }
+    let best = null;
+    for (const [cat, stats] of counts) {
+      if (!best || stats.occurrences > best.occurrences || (stats.occurrences === best.occurrences && stats.groups > best.groups)) {
+        best = {cat, ...stats};
+      }
+    }
+    topCategory = best.cat;
+  }
+  return `DevRescue: ${total} ${total === 1 ? 'finding' : 'findings'} (${signatures} ${signatures === 1 ? 'signature' : 'signatures'}) · top category: ${topCategory}`;
+}
 
 
 function sarifLocation({file, line, column}) {

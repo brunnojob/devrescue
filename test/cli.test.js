@@ -216,3 +216,30 @@ test('the Action keeps --output inside GITHUB_WORKSPACE', t => {
   assert.ok(!existsSync(join(dir, 'outside.md')));
   assert.equal(readFileSync(join(workspace, 'build.log'), 'utf8'), log);
 });
+
+test('--summary-only prints a single line with total findings, unique signatures and top category', () => {
+  const failing = cli(['analyze', '-', '--summary-only'], log);
+  assert.equal(failing.status, 0, failing.stderr);
+  assert.equal(failing.stdout, 'DevRescue: 4 findings (3 signatures) · top category: environment\n');
+
+  const clean = cli(['analyze', '-', '--summary-only'], 'All checks passed.\n');
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stdout, 'DevRescue: 0 findings (0 signatures) · top category: none\n');
+
+  const thresholdFail = cli(['analyze', '-', '--summary-only', '--fail-on-findings'], log);
+  assert.equal(thresholdFail.status, 1, thresholdFail.stderr);
+  assert.equal(thresholdFail.stdout, failing.stdout);
+
+  const thresholdClean = cli(['analyze', '-', '--summary-only', '--fail-on-findings'], 'All checks passed.\n');
+  assert.equal(thresholdClean.status, 0, thresholdClean.stderr);
+
+  for (const bad of [
+    ['--summary-only', '--json'],
+    ['--summary-only', '--markdown'],
+    ['--summary-only', '--format', 'sarif'],
+    ['--summary-only', '--summary-only'],
+  ]) {
+    assert.equal(cli(['analyze', '-', ...bad], log).status, 2, bad.join(' '));
+  }
+  assert.match(cli(['--help'], '').stdout, /--summary-only/);
+});
