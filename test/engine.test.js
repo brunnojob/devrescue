@@ -196,7 +196,8 @@ test('all supported rule families have executable fixtures',()=>{
  samples.push('  ● cart › adds items');
  samples.push('Main.java:3: error: cannot find symbol', '   > Could not find com.example:lib:1.0.', 'FAILURE: Build failed with an exception.');
  samples.push('Error: template: shop/templates/a.yaml:3:9: executing "x"', 'error: error validating "a.yaml": error validating data: x');
- samples.push('  File "a.py", line 2, in f\nKeyError: 1', '  File "a.py", line 2\nSyntaxError: invalid syntax');
+ samples.push('  File "a.py", line 2, in f\nKeyError: 1', '  File "a.py", line 2\nSyntaxError: invalid syntax',
+  '  File "a.py", line 2\nIndentationError: unexpected indent', 'error: externally-managed-environment');
  samples.push('Error [ERR_REQUIRE_ESM]: require() of ES Module x not supported.', 'UnhandledPromiseRejection: This error originated in a promise', '/app/a.js:1\nthrow error;\n^\n\nTypeError: x');
  assert.equal(samples.length,rules.length);samples.forEach((s,i)=>assert.ok(analyze(s).findings.some(f=>f.id===rules[i].id),rules[i].id));
 });
@@ -818,6 +819,44 @@ test('a syntax error during pytest collection is located in the file that failed
     'ERROR tests/test_cart.py',
   ].join('\n');
   assert.deepEqual(analyze(log).findings.map(f => [f.id, f.location]), [['python-syntax', {file:'shop/broken.py', line:4}]]);
+});
+
+test('IndentationError and pip PEP 668 errors are located and can appear in one log', () => {
+  const indentation = analyze('Traceback (most recent call last):\n  File "app/main.py", line 4, in <module>\n    def run():\nIndentationError: expected an indented block');
+  assert.deepEqual(indentation.findings.map(f => [f.id, f.category, f.location]), [
+    ['python-indentation', 'build', {file:'app/main.py', line:4}],
+  ]);
+  const pytestStyle = analyze('tests/test_app.py:1: in <module>\nE     File "app/main.py", line 2\nE       x = 1\nE   IndentationError: unexpected indent');
+  assert.deepEqual(pytestStyle.findings.map(f => [f.id, f.location]), [
+    ['python-indentation', {file:'app/main.py', line:2}],
+  ]);
+  const both = analyze([
+    'Traceback (most recent call last):',
+    '  File "shop/worker.py", line 7, in run',
+    'IndentationError: unexpected indent',
+    'error: externally-managed-environment',
+    '',
+    '× This environment is externally managed',
+  ].join('\n'));
+  assert.deepEqual(both.findings.map(f => [f.id, f.category, f.location]), [
+    ['python-indentation', 'build', {file:'shop/worker.py', line:7}],
+    ['pip-externally-managed', 'dependencies', null],
+  ]);
+  const pip = both.findings[1];
+  assert.ok(pip.steps.some(s => /virtual environment|venv/i.test(s)));
+  assert.ok(pip.steps.some(s => /pipx/i.test(s)));
+  assert.ok(!JSON.stringify(pip).includes('break-system-packages'));
+});
+
+test('IndentationError without a frame and sentences mentioning both names report nothing', () => {
+  for (const log of [
+    'IndentationError: unexpected indent',
+    'E   IndentationError: unexpected indent',
+    'The IndentationError exception is raised when a block is misindented.',
+    'Pip reports error: externally-managed-environment when PEP 668 applies.',
+    'error: externally-managed-environment is described in PEP 668.',
+    'externally-managed-environment is not a command.',
+  ]) assert.deepEqual(analyze(log).findings, [], log);
 });
 
 test('Python exception names without a traceback report nothing', () => {

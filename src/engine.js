@@ -206,6 +206,8 @@ export const rules = [
   rule('kubernetes-manifest', kubernetesManifest, 'Kubernetes manifest is invalid', 'kubectl or Helm rejected a manifest that does not parse as YAML or does not match the API schema.', ['kubectl apply --dry-run=server -f <manifest>', 'Compare the reported field with the API schema, for example kubectl explain deployment.spec.template.spec.containers.'], 'infrastructure'),
   rule('python-key', /^KeyError(?::|$)/, 'Python key lookup failed', 'A lookup used a key that the mapping does not have. The linked line is the last project frame of the traceback.', ['Inspect the mapping at the linked line and where its keys are set.', 'For os.environ, check that the variable is set where the command runs.'], 'runtime'),
   rule('python-syntax', /^(?:E +)?SyntaxError(?::|$)/, 'Python syntax error', 'The interpreter could not parse the code. The mistake can be just before the linked line, or the syntax may need a newer Python version.', ['python --version', 'python -m py_compile path/to/file.py'], 'build'),
+  rule('python-indentation', /^(?:E +)?IndentationError(?::|$)/, 'Python indentation error', 'The interpreter could not parse the code because a block has inconsistent indentation. The linked line is where the parser reported it, which can be just after the actual mistake.', ['python --version', 'python -m py_compile path/to/file.py'], 'build'),
+  rule('pip-externally-managed', /^error: externally-managed-environment[ \t]*$/, 'Python environment is externally managed', 'pip refused to install into a Python installation managed by the system package manager (PEP 668).', ['Create and use a virtual environment, for example python -m venv .venv, then install into it.', 'For standalone CLI tools, install with pipx instead.'], 'dependencies'),
   rule('node-require-esm', /\bError \[ERR_REQUIRE_(?:ESM|ASYNC_MODULE)\]: |^\s+code: 'ERR_REQUIRE_(?:ESM|ASYNC_MODULE)',?$/, 'ES module loaded with require()', 'CommonJS code called require() on an ES module that this Node.js version cannot load that way. Modules with top-level await always need import().', ['Use await import() at the reported line, or convert the calling file to an ES module.', 'node --version', 'Node.js 20.19, 22.12 and later can require most ES modules; compare the version in CI with the local one.'], 'runtime'),
   // Last, so that a more specific rule can explain the same line.
   rule('node-unhandled-rejection', nodeRejection, 'Promise rejected without a handler', 'An async function threw, or a promise was rejected, and no code handled it. Node.js 15 and later stop the process.', ['Await the promise inside try/catch, or add .catch() to it, starting at the reported line when present.', 'node --trace-uncaught <script>'], 'runtime'),
@@ -739,7 +741,7 @@ export function analyze(input) {
         // Only kubectl's own parse error has a line in the reported file.
         const parse = kubectlParse.exec(line);
         location = parse ? {file: parse[1], line: Number(parse[2])} : null;
-      } else if (r.id === 'python-key' || r.id === 'python-syntax' || (r.id === 'python-import' && !/cannot import name/i.test(line))) {
+      } else if (r.id === 'python-key' || r.id === 'python-syntax' || r.id === 'python-indentation' || (r.id === 'python-import' && !/cannot import name/i.test(line))) {
         // Without a frame the line can be a caught exception or another language's error.
         if (!pythonLocation) continue;
         location = pythonLocation;
