@@ -13,7 +13,7 @@ import {
   type Finding,
   type Severity,
 } from "@/lib/analyzer";
-import { SAMPLES } from "@/lib/samples";
+import { SAMPLE_BUTTONS, SAMPLES } from "@/lib/samples";
 import { buildPlan, sourceExcerpt, sourceHints, type Diagnosis } from "@/lib/diagnosis";
 import { RemoteSync } from "@/components/RemoteSync";
 import { AccessGate } from "@/components/AccessGate";
@@ -235,7 +235,7 @@ function Index() {
   );
 }
 
-function Analyze({
+export function Analyze({
   input,
   setInput,
   run,
@@ -249,6 +249,13 @@ function Analyze({
   const { t, language } = usePreferences();
   const log = useTextInput(setInput);
   const drop = useFileDrop(log.open, log.warn);
+  // One click fills the box with a sanitized sample and analyzes it right away.
+  const loadSample = (name: string) => {
+    const sample = SAMPLES[name];
+    if (!sample) return;
+    log.update(sample);
+    run(sample);
+  };
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Category | "all">("all");
   const [sev, setSev] = useState<Severity | "all">("all");
@@ -277,23 +284,30 @@ function Analyze({
       <div className="panel flex flex-col gap-3 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-medium"> {t("Log input")} </span>
-          <select
-            aria-label={t("Load sample")}
-            className="ml-auto rounded border border-border bg-secondary px-2 py-1 text-sm"
-            value=""
-            onChange={(e) => {
-              const s = SAMPLES[e.target.value];
-              if (s) {
-                log.update(s);
-                run(s);
-              }
-            }}
-          >
-            <option value=""> {t("Load sample…")} </option>
-            {Object.keys(SAMPLES).map((k) => (
-              <option key={k}>{k}</option>
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            {SAMPLE_BUTTONS.map((name) => (
+              <button
+                key={name}
+                type="button"
+                title={t("Load sample")}
+                onClick={() => loadSample(name)}
+                className="rounded border border-border px-2 py-1 text-xs hover:border-primary"
+              >
+                {name}
+              </button>
             ))}
-          </select>
+            <select
+              aria-label={t("Load sample")}
+              className="rounded border border-border bg-secondary px-2 py-1 text-sm"
+              value=""
+              onChange={(e) => loadSample(e.target.value)}
+            >
+              <option value=""> {t("Load sample…")} </option>
+              {Object.keys(SAMPLES).map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          </div>
           <label className="cursor-pointer rounded border border-border px-3 py-1 text-sm hover:border-primary">
             {" "}
             {t("Upload")}{" "}

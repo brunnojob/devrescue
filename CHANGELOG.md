@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Add compact Node, Python, Docker and TypeScript sample buttons to the workbench: one click loads a sanitized log into the input box and analyzes it locally (#104).
+- Add `analyze --exit-on-error`, an alias of `--fail-on-findings`, to exit with status 1 when at least one failure signature matched and 0 for a clean log.
+
+- Group repeated TypeScript diagnostics of one code in one file into a single finding that keeps the first file and line, the total count and up to three sample locations, so long `tsc --noEmit` output stays short (#97).
+- Report refused (`ECONNREFUSED`) and timed-out (`ETIMEDOUT`) connections as network findings with their own hints, and add `UNABLE_TO_VERIFY_LEAF_SIGNATURE` to the TLS finding, which already covered `SELF_SIGNED_CERT_IN_CHAIN`. `ENOTFOUND` stays a DNS finding, and a refused PostgreSQL connection stays a database finding.
+
+- Report Python `IndentationError` at the traceback file and line and pip's `error: externally-managed-environment` (PEP 668) with virtual environment or pipx guidance (#96).
 - Report Rust panics again for Rust 1.91 and later, which print the thread ID in the panic line. Also report failed build scripts, at the line where `build.rs` panicked, linker errors, dependencies that do not resolve, a missing or outdated `Cargo.lock` with `--locked`, and invalid `Cargo.toml` files at their line (#74).
 - The workbench analyzer names the TypeScript error code in each finding and groups repeated diagnostics of the same code in one file, keeping the first location and up to three evidence lines (#69).
 - Report Go data races (`WARNING: DATA RACE`) at the first line of the access outside the standard library, grouped by that line. A test that failed only because of the race is no longer located in Go's own `testing.go` (#73).

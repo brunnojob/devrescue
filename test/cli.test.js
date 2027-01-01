@@ -152,6 +152,22 @@ test('--stdin rejects a log file and duplicate flags; help documents piping', ()
   assert.equal(cli([], '').stdout, help.stdout);
 });
 
+test('--exit-on-error exits 1 when a failure signature matched and 0 otherwise', () => {
+  const failing = cli(['analyze', '-', '--exit-on-error'], log);
+  assert.equal(failing.status, 1, failing.stderr);
+  assert.match(failing.stdout, /Port is already occupied/);
+  for (const clean of ['', 'Build succeeded in 4.2s\nAll 12 tests passed\n']) {
+    const run = cli(['analyze', '-', '--exit-on-error'], clean);
+    assert.equal(run.status, 0, `${JSON.stringify(clean)}: ${run.stderr}`);
+  }
+  // The alias writes the same report as --fail-on-findings and rejects repeats.
+  assert.equal(cli(['analyze', '-', '--exit-on-error', '--json'], log).stdout,
+    cli(['analyze', '-', '--fail-on-findings', '--json'], log).stdout);
+  assert.equal(cli(['analyze', '--stdin', '--exit-on-error'], log).status, 1);
+  assert.equal(cli(['analyze', '-', '--exit-on-error', '--exit-on-error'], log).status, 2);
+  assert.match(cli(['--help'], '').stdout, /--exit-on-error/);
+});
+
 test('--output writes the report it would print, creating parent directories', t => {
   const dir = mkdtempSync(join(tmpdir(), 'devrescue-output-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -215,4 +231,31 @@ test('the Action keeps --output inside GITHUB_WORKSPACE', t => {
     assert.equal(cli(['analyze', 'build.log', '--output', output], undefined, env).status, 2, output);
   assert.ok(!existsSync(join(dir, 'outside.md')));
   assert.equal(readFileSync(join(workspace, 'build.log'), 'utf8'), log);
+});
+
+test('--summary-only prints a single line with total findings, unique signatures and top category', () => {
+  const failing = cli(['analyze', '-', '--summary-only'], log);
+  assert.equal(failing.status, 0, failing.stderr);
+  assert.equal(failing.stdout, 'DevRescue: 4 findings (3 signatures) · top category: environment\n');
+
+  const clean = cli(['analyze', '-', '--summary-only'], 'All checks passed.\n');
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stdout, 'DevRescue: 0 findings (0 signatures) · top category: none\n');
+
+  const thresholdFail = cli(['analyze', '-', '--summary-only', '--fail-on-findings'], log);
+  assert.equal(thresholdFail.status, 1, thresholdFail.stderr);
+  assert.equal(thresholdFail.stdout, failing.stdout);
+
+  const thresholdClean = cli(['analyze', '-', '--summary-only', '--fail-on-findings'], 'All checks passed.\n');
+  assert.equal(thresholdClean.status, 0, thresholdClean.stderr);
+
+  for (const bad of [
+    ['--summary-only', '--json'],
+    ['--summary-only', '--markdown'],
+    ['--summary-only', '--format', 'sarif'],
+    ['--summary-only', '--summary-only'],
+  ]) {
+    assert.equal(cli(['analyze', '-', ...bad], log).status, 2, bad.join(' '));
+  }
+  assert.match(cli(['--help'], '').stdout, /--summary-only/);
 });

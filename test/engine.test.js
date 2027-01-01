@@ -1,9 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {analyze,sanitize,redact,compare,markdown,junit,MAX_BYTES,rules} from '../src/engine.js';
-test('deduplicates exact compiler locations, keeps independent locations',()=>{
+test('deduplicates exact compiler locations and groups one code per file',()=>{
  const r=analyze('src/api.ts(45,7): error TS2322: mismatch\nsrc/api.ts(45,7): error TS2322: mismatch\nsrc/api.ts:46:2 error TS2322: mismatch');
- assert.equal(r.findings.length,2);assert.equal(r.findings[0].occurrences,2);assert.deepEqual(r.findings[0].location,{file:'src/api.ts',line:45,column:7});
+ assert.equal(r.findings.length,1);assert.equal(r.findings[0].occurrences,3);assert.deepEqual(r.findings[0].location,{file:'src/api.ts',line:45,column:7});
+ const other=analyze('src/api.ts(45,7): error TS2322: mismatch\nsrc/other.ts(45,7): error TS2322: mismatch');
+ assert.equal(other.findings.length,2);
 });
 test('Python traceback uses last frame without false DNS matches',()=>{
  const r=analyze('Traceback (most recent call last):\n  File "main.py", line 12, in <module>\nModuleNotFoundError: No module named \'requests\'');
@@ -168,24 +170,62 @@ test('groups missing includes across compilers and keeps other diagnostics separ
 test('database diagnostics distinguish unique violations and deadlocks from migration and connection failures',()=>{
  const logs=[
   ['Error: connect ECONNREFUSED 127.0.0.1:5432','db-connect'],
+  ['Error: connect ECONNREFUSED 127.0.0.1:3306','db-connect'],
   ['ERROR: relation "demo_items" does not exist','db-migration'],
+  ['FATAL: password authentication failed for user "app"','db-auth'],
+  ["ERROR 1045 (28000): Access denied for user 'app'@'10.0.0.7' (using password: YES)",'db-auth'],
+  ['SqliteError: SQLITE_BUSY: database is locked','db-locked'],
   ['ERROR: duplicate key value violates unique constraint "demo_items_pkey"','db-unique'],
   ['ERROR: deadlock detected','db-deadlock'],
  ];
  for(const [line,id] of logs) {
   const finding=analyze(line).findings;
-  assert.deepEqual(finding.map(f=>f.id),[id]);
+  assert.deepEqual(finding.map(f=>f.id),[id],line);
   assert.equal(finding[0].category,'database');
+  // A host and port are not a source location, and no credential leaks into the report.
+  assert.equal(finding[0].location,null,line);
+  assert.doesNotMatch(JSON.stringify(finding),/demo_items|10\.0\.0\.7|app'|127\.0\.0\.1/);
  }
- const repeated=analyze([logs[2][0],logs[3][0],logs[2][0]].join('\n')).findings;
+ // Repeated connection retries and schema errors collapse into one item each.
+ const retries=analyze([
+  '2024-05-01T10:00:00.123Z Error: connect ECONNREFUSED 127.0.0.1:5432',
+  '2024-05-01T10:00:01.456Z Error: connect ECONNREFUSED 127.0.0.1:5432',
+  '2024-05-01T10:00:02.789Z Error: connect ECONNREFUSED 127.0.0.1:5432',
+ ].join('\n')).findings;
+ assert.deepEqual(retries.map(f=>[f.id,f.occurrences]),[['db-connect',3]]);
+ const schema=analyze(['ERROR: relation "a" does not exist','ERROR: relation "b" does not exist'].join('\n')).findings;
+ assert.deepEqual(schema.map(f=>[f.id,f.occurrences]),[['db-migration',2]]);
+ const repeated=analyze([logs[6][0],logs[7][0],logs[6][0]].join('\n')).findings;
  assert.deepEqual(repeated.map(f=>[f.id,f.occurrences]),[['db-unique',2],['db-deadlock',1]]);
- for(const line of ['INFO: deadlock detection enabled','INFO: duplicate key check passed','INFO: listening on 127.0.0.1:5432']) {
+ for(const line of ['INFO: deadlock detection enabled','INFO: duplicate key check passed','INFO: listening on 127.0.0.1:5432','INFO: migration finished without a lock timeout']) {
   assert.equal(analyze(line).recognized,false,line);
  }
 });
 
+test('network, DNS and certificate signatures report their own diagnostic hint',()=>{
+ const cases=[
+  ['Error: connect ECONNREFUSED 127.0.0.1:3000','net-connect'],
+  ['Error: connect ETIMEDOUT 203.0.113.7:443','net-timeout'],
+  ['getaddrinfo ENOTFOUND registry.example.invalid','dns'],
+  ["Error: self-signed certificate\n  code: 'SELF_SIGNED_CERT_IN_CHAIN'",'tls'],
+  ["Error: unable to verify the first certificate\n  code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE'",'tls'],
+  ['Error: certificate has expired\n  code: \'CERT_HAS_EXPIRED\'','tls'],
+ ];
+ for(const [log,id] of cases) {
+  const finding=analyze(log).findings;
+  assert.deepEqual(finding.map(f=>f.id),[id],log);
+  assert.equal(finding[0].category,'network');
+  assert.ok(finding[0].cause.length>0&&finding[0].steps.length>0,id);
+ }
+ assert.notEqual(analyze(cases[0][0]).findings[0].cause,analyze(cases[1][0]).findings[0].cause);
+ // A refused PostgreSQL connection keeps its database diagnosis.
+ assert.deepEqual(analyze('Error: connect ECONNREFUSED 127.0.0.1:5432').findings.map(f=>f.id),['db-connect']);
+ for(const line of ['INFO: connection refused counter 0','INFO: timeout setting applied']) {
+  assert.equal(analyze(line).recognized,false,line);
+ }
+});
 test('all supported rule families have executable fixtures',()=>{
- const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','ENOTFOUND','CERT_HAS_EXPIRED','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
+ const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','SQLITE_BUSY: database is locked','ENOTFOUND','CERT_HAS_EXPIRED','ECONNREFUSED 127.0.0.1:3000','ETIMEDOUT','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
  samples.push('src/main.cc:5:1: error: expected expression');
  samples.push('main.go:4:9: undefined: value', '--- FAIL: TestTotal', 'panic: runtime error: index out of range', 'WARNING: DATA RACE\nRead at 0x00c00001c0b8 by goroutine 7:', '│ Error: Missing required argument');
  samples.push('error[E0308]: mismatched types\n --> src/main.rs:4:18', "thread 'main' panicked at src/main.rs:2:5:");
@@ -196,7 +236,8 @@ test('all supported rule families have executable fixtures',()=>{
  samples.push('  ● cart › adds items');
  samples.push('Main.java:3: error: cannot find symbol', '   > Could not find com.example:lib:1.0.', 'FAILURE: Build failed with an exception.');
  samples.push('Error: template: shop/templates/a.yaml:3:9: executing "x"', 'error: error validating "a.yaml": error validating data: x');
- samples.push('  File "a.py", line 2, in f\nKeyError: 1', '  File "a.py", line 2\nSyntaxError: invalid syntax');
+ samples.push('  File "a.py", line 2, in f\nKeyError: 1', '  File "a.py", line 2\nSyntaxError: invalid syntax',
+  '  File "a.py", line 2\nIndentationError: unexpected indent', 'error: externally-managed-environment');
  samples.push('Error [ERR_REQUIRE_ESM]: require() of ES Module x not supported.', 'UnhandledPromiseRejection: This error originated in a promise', '/app/a.js:1\nthrow error;\n^\n\nTypeError: x');
  assert.equal(samples.length,rules.length);samples.forEach((s,i)=>assert.ok(analyze(s).findings.some(f=>f.id===rules[i].id),rules[i].id));
 });
@@ -329,18 +370,18 @@ test('SARIF groups results, links unique rules and keeps redacted evidence', () 
   const [{tool, results}] = report.runs;
   assert.equal(tool.driver.name, 'DevRescue');
   assert.deepEqual(tool.driver.rules.map(rule => rule.id), ['typescript', 'disk']);
-  assert.deepEqual(results.map(r => r.ruleId), ['typescript', 'typescript', 'disk']);
+  assert.deepEqual(results.map(r => r.ruleId), ['typescript', 'disk']);
   for (const r of results) {
     assert.equal(tool.driver.rules[r.ruleIndex].id, r.ruleId);
     assert.equal(r.level, 'error');
     assert.match(r.message.text, /log line/);
   }
-  assert.equal(results[0].properties.occurrences, 2);
+  assert.equal(results[0].properties.occurrences, 3);
   assert.equal(results[0].properties.logLine, 1);
   assert.deepEqual(results[0].locations, [{physicalLocation: {
     artifactLocation: {uri:'src/api.ts'}, region: {startLine:45, startColumn:7},
   }}]);
-  assert.equal(results[2].locations, undefined);
+  assert.equal(results[1].locations, undefined);
   assert.equal(cli(['analyze','-','--format=sarif'], log).stdout, result.stdout);
 });
 
@@ -820,6 +861,44 @@ test('a syntax error during pytest collection is located in the file that failed
   assert.deepEqual(analyze(log).findings.map(f => [f.id, f.location]), [['python-syntax', {file:'shop/broken.py', line:4}]]);
 });
 
+test('IndentationError and pip PEP 668 errors are located and can appear in one log', () => {
+  const indentation = analyze('Traceback (most recent call last):\n  File "app/main.py", line 4, in <module>\n    def run():\nIndentationError: expected an indented block');
+  assert.deepEqual(indentation.findings.map(f => [f.id, f.category, f.location]), [
+    ['python-indentation', 'build', {file:'app/main.py', line:4}],
+  ]);
+  const pytestStyle = analyze('tests/test_app.py:1: in <module>\nE     File "app/main.py", line 2\nE       x = 1\nE   IndentationError: unexpected indent');
+  assert.deepEqual(pytestStyle.findings.map(f => [f.id, f.location]), [
+    ['python-indentation', {file:'app/main.py', line:2}],
+  ]);
+  const both = analyze([
+    'Traceback (most recent call last):',
+    '  File "shop/worker.py", line 7, in run',
+    'IndentationError: unexpected indent',
+    'error: externally-managed-environment',
+    '',
+    '× This environment is externally managed',
+  ].join('\n'));
+  assert.deepEqual(both.findings.map(f => [f.id, f.category, f.location]), [
+    ['python-indentation', 'build', {file:'shop/worker.py', line:7}],
+    ['pip-externally-managed', 'dependencies', null],
+  ]);
+  const pip = both.findings[1];
+  assert.ok(pip.steps.some(s => /virtual environment|venv/i.test(s)));
+  assert.ok(pip.steps.some(s => /pipx/i.test(s)));
+  assert.ok(!JSON.stringify(pip).includes('break-system-packages'));
+});
+
+test('IndentationError without a frame and sentences mentioning both names report nothing', () => {
+  for (const log of [
+    'IndentationError: unexpected indent',
+    'E   IndentationError: unexpected indent',
+    'The IndentationError exception is raised when a block is misindented.',
+    'Pip reports error: externally-managed-environment when PEP 668 applies.',
+    'error: externally-managed-environment is described in PEP 668.',
+    'externally-managed-environment is not a command.',
+  ]) assert.deepEqual(analyze(log).findings, [], log);
+});
+
 test('Python exception names without a traceback report nothing', () => {
   const report = analyze(readFileSync(resolve('test/fixtures/python-non-failures.txt'), 'utf8'));
   assert.equal(report.recognized, false);
@@ -1129,6 +1208,43 @@ test('a TS2307 line is one TypeScript finding, while other unresolved modules st
   assert.deepEqual(analyze("Error: Cannot find module 'x'\n    at Module._resolveFilename (node:internal/modules/cjs/loader:1145:15)").findings.map(f => f.id), ['js-module']);
 });
 
+test('repeated tsc codes in one file become one finding with a count and sample locations', () => {
+  const log = [
+    "src/api.ts(45,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+    "src/api.ts(51,3): error TS2322: Type 'boolean' is not assignable to type 'number'.",
+    "src/api.ts(52,3): error TS2322: Type 'null' is not assignable to type 'number'.",
+    "src/api.ts(60,1): error TS2322: Type 'undefined' is not assignable to type 'number'.",
+    "src/api.ts(45,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+    '',
+    "src/api.ts:12:15 - error TS2345: Argument of type 'string' is not assignable to parameter of type 'number'.",
+    "src/user.ts(9,15): error TS2322: Type 'string' is not assignable to type 'Id'.",
+    '',
+    'Found 7 errors in 2 files.',
+    '',
+    'Errors  Files',
+    '     5  src/api.ts:45',
+    '     1  src/user.ts:9',
+  ].join('\n');
+  const report = analyze(log);
+  assert.deepEqual(report.findings.map(f => [f.title, f.location, f.occurrences]), [
+    ['TypeScript error TS2322', {file: 'src/api.ts', line: 45, column: 7}, 5],
+    ['TypeScript error TS2345', {file: 'src/api.ts', line: 12, column: 15}, 1],
+    ['TypeScript error TS2322', {file: 'src/user.ts', line: 9, column: 15}, 1],
+  ]);
+  // The first location is the finding location; up to three distinct samples are kept.
+  assert.deepEqual(report.findings[0].sampleLocations, [
+    {file: 'src/api.ts', line: 45, column: 7},
+    {file: 'src/api.ts', line: 51, column: 3},
+    {file: 'src/api.ts', line: 52, column: 3},
+  ]);
+  assert.deepEqual(report.findings[1].sampleLocations, [{file: 'src/api.ts', line: 12, column: 15}]);
+  assert.equal(report.findings[0].logLine, 1);
+  // Sample paths follow the export rules of the finding location.
+  const unsafe = analyze("src/[private]/api.ts(4,1): error TS2345: x\nsrc/[private]/api.ts(5,1): error TS2345: y");
+  assert.deepEqual(unsafe.findings[0].sampleLocations.map(at => at.file), ['[path omitted]', '[path omitted]']);
+  assert.doesNotMatch(JSON.stringify(report) + markdown(report), /is not assignable to type/);
+});
+
 test('JUnit XML groups findings into testcases with redacted failure details', () => {
   const line = 'src/api.ts(45,7): error TS2322: private-sentinel';
   const log = [line, line, 'src/api.ts:46:2 error TS2322: other', 'ENOSPC'].join('\n');
@@ -1137,12 +1253,12 @@ test('JUnit XML groups findings into testcases with redacted failure details', (
   assert.equal(result.stderr, '');
   assert.doesNotMatch(result.stdout, /private-sentinel/);
   assert.ok(result.stdout.startsWith('<?xml version="1.0" encoding="UTF-8"?>\n'));
-  assert.match(result.stdout, /<testsuites name="DevRescue" tests="3" failures="3">/);
-  assert.match(result.stdout, /<testsuite name="DevRescue" tests="3" failures="3">/);
-  assert.equal((result.stdout.match(/<testcase\b/g) || []).length, 3);
-  assert.equal((result.stdout.match(/<failure\b/g) || []).length, 3);
+  assert.match(result.stdout, /<testsuites name="DevRescue" tests="2" failures="2">/);
+  assert.match(result.stdout, /<testsuite name="DevRescue" tests="2" failures="2">/);
+  assert.equal((result.stdout.match(/<testcase\b/g) || []).length, 2);
+  assert.equal((result.stdout.match(/<failure\b/g) || []).length, 2);
   assert.match(result.stdout, /classname="build"[^>]*file="src\/api\.ts"/);
-  assert.match(result.stdout, /2 occurrence\(s\)/);
+  assert.match(result.stdout, /3 occurrence\(s\)/);
   assert.match(result.stdout, /type="typescript"/);
   const diskCase = (result.stdout.match(/<testcase\b[\s\S]*?<\/testcase>/g) || []).find(block => block.includes('type="disk"'));
   assert.ok(diskCase);
@@ -1434,4 +1550,29 @@ test('Docker build diagnostics do not treat a non-Docker error or normal instruc
   assert.match(killed.title, /killed.*exit 137/i);
   assert.doesNotMatch(killed.title, /OOM/i);
   assert.match(killed.cause, /may|possible|commonly/i);
+});
+
+test('network and TLS error signatures match with hints and avoid false positives', () => {
+  const expected = ['net-connect', 'net-timeout', 'dns', 'tls', 'tls'];
+  const lines = readFileSync(new URL('./fixtures/network-tls-errors.txt', import.meta.url), 'utf8').trim().split(/\r?\n/);
+  assert.equal(lines.length, expected.length);
+  lines.forEach((line, idx) => {
+    const report = analyze(line);
+    assert.deepEqual(report.findings.map(f => f.id), [expected[idx]], line);
+    assert.equal(report.findings[0].category, 'network', line);
+    assert.ok(report.findings[0].cause.length > 0, line);
+    assert.ok(report.findings[0].steps.length > 0, line);
+  });
+  assert.deepEqual(analyze('Error: connect ECONNREFUSED 127.0.0.1:5432').findings.map(f => f.id), ['db-connect']);
+  const nonErrors = readFileSync(new URL('./fixtures/network-tls-non-errors.txt', import.meta.url), 'utf8').trim().split(/\r?\n/);
+  for (const line of nonErrors) {
+    assert.equal(analyze(line).recognized, false, line);
+  }
+});
+
+test('database ports must match exactly before suppressing generic connection errors', () => {
+  for (const port of [5432, 3306, 15432, 33060]) {
+    assert.deepEqual(analyze('connect ECONNREFUSED 127.0.0.1:' + port).findings.map(f => f.id),
+      [port === 5432 || port === 3306 ? 'db-connect' : 'net-connect']);
+  }
 });

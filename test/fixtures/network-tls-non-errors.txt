@@ -1,0 +1,6 @@
+INFO: listening on 127.0.0.1:3000
+INFO: configured ECONNREFUSED_RETRY_MS=500
+INFO: configured ETIMEDOUT_MS=3000
+DEBUG: helper MY_SELF_SIGNED_CERT_HELPER loaded
+INFO: DNS resolver cache warmed
+INFO: TLS verification enabled
