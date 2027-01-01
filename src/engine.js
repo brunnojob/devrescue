@@ -172,13 +172,16 @@ export const rules = [
   rule('docker', /Cannot connect to the Docker daemon|docker daemon is not running/i, 'Docker daemon is unavailable', 'Docker is stopped or the configured context/socket is wrong.', ['docker context show', 'docker info', 'Start Docker and check the selected context.'], 'containers'),
   rule('docker-platform', /no matching manifest for|exec format error/i, 'Container architecture mismatch', 'The image or executable may target another OS/CPU.', ['docker version', 'Inspect image architecture and build for the target platform.'], 'containers'),
   rule('docker-build', /\bERROR\s+\[[^\]\r\n]{1,120}\]\s+(?:RUN|COPY|ADD)\b|executor failed running\b|process\s+"[^"\r\n]{1,512}"\s+did not complete successfully:\s+exit code:\s*[1-9]\d*|The command '.{1,512}' returned a non-zero code:\s*[1-9]\d*|^(?:#\d+\s+)?(?:ERROR:\s*)?failed to solve(?: with frontend [^:\r\n]{1,120})?:\s+\S|^COPY failed:\s+(?:file not found|.+(?:no such file or directory|file does not exist))|^#\d+\s+ERROR:\s+.*no space left on device/i, 'Docker build stage failed', 'Docker reported a failed build step or solve. Review the failing instruction and preceding output; a non-zero exit alone does not establish its cause.', ['docker build --progress=plain --target <stage> .', 'Review the failing Dockerfile stage, base image tools, and preceding build output before rebuilding.'], 'containers'),
-  rule('db-auth', /password authentication failed|SQLSTATE\W*28P01/i, 'Database authentication failed', 'The server rejected the database identity.', ['Check server-side secret configuration and username.', 'Never put database credentials in browser code or logs.'], 'database'),
+  rule('db-auth', /password authentication failed|SQLSTATE\W*28P01|Access denied for user\b/i, 'Database authentication failed', 'The server rejected the database identity. MySQL also checks the client host.', ['Check server-side secret configuration, username and allowed client host.', 'Never put database credentials in browser code or logs.'], 'database'),
   rule('db-migration', /relation .{1,512} does not exist|SQLSTATE\W*42P01|P3009|P3018/i, 'Schema or migration state mismatch', 'The connected database may lack a required relation or have a failed migration.', ['Check the target database and migration status.', 'Back up data and review pending migrations before applying them.'], 'database'),
-  rule('db-connect', /ECONNREFUSED.{0,512}5432|could not connect to server|remaining connection slots|too many clients/i, 'Database connection unavailable', 'Check database reachability, firewall, pool limits and server state.', ['Verify the server and TLS settings from the backend host.', 'Inspect pool usage and network rules without opening public access.'], 'database'),
+  rule('db-connect', /\bECONNREFUSED\b.{0,512}?(?:[:\s])(?:5432|3306)\b|could not connect to server|remaining connection slots|too many clients/i, 'Database connection unavailable', 'Check database reachability, firewall, pool limits and server state.', ['Verify the server and TLS settings from the backend host.', 'Inspect pool usage and network rules without opening public access.'], 'database'),
   rule('db-unique', /\bduplicate key value violates unique constraint\b/i, 'Database unique constraint violation', 'The database rejected a duplicate value for a unique constraint.', ['Inspect the reported constraint and the values being written.', 'Review insert/update logic and idempotency; preserve the unique constraint.'], 'database'),
   rule('db-deadlock', /\bdeadlock detected\b/i, 'Database transaction deadlock', 'Transactions may hold locks that prevent each other from proceeding.', ['Inspect the involved transaction statements and lock ordering.', 'Keep transactions short and use a consistent lock acquisition order.'], 'database'),
+  rule('db-locked', /\bSQLITE_BUSY\b|\bdatabase (?:table )?is locked\b/i, 'Database is locked', 'Another connection holds the write lock; SQLite and some servers allow one writer at a time.', ['Find the long-running write transaction in the backend.', 'Shorten transactions, enable WAL mode and set a busy timeout instead of retrying immediately.'], 'database'),
   rule('dns', /\bENOTFOUND\b|\bEAI_AGAIN\b|Could not resolve host/i, 'DNS lookup failed', 'The host is invalid or the resolver/network is unavailable.', ['Verify the hostname and DNS from the same runner.', 'Retry only after checking transient network status.'], 'network'),
-  rule('tls', /CERT_HAS_EXPIRED|SELF_SIGNED_CERT|unable to verify the first certificate/i, 'TLS certificate verification failed', 'The certificate chain, system time or trusted CA configuration is incorrect.', ['Check certificate expiry and system clock.', 'Install the correct trusted CA; keep certificate verification enabled.'], 'network'),
+  rule('tls', /\b(?:CERT_HAS_EXPIRED|SELF_SIGNED_CERT_IN_CHAIN|SELF_SIGNED_CERT|UNABLE_TO_VERIFY_LEAF_SIGNATURE)\b|unable to verify the first certificate/i, 'TLS certificate verification failed', 'The certificate chain, system time or trusted CA configuration is incorrect. A self-signed or internal CA certificate is not in the trust store.', ['Check certificate expiry, the chain and the system clock.', 'Install the correct trusted CA instead of disabling verification.'], 'network'),
+  rule('net-connect', /\bECONNREFUSED\b/i, 'Network connection refused', 'The peer rejected the TCP connection: nothing is listening on that host and port, or a firewall answered for it.', ['Confirm the service is listening on the expected interface and port from the same host.', 'curl -v <url> and check the host, port and proxy settings used by the client.'], 'network'),
+  rule('net-timeout', /\bETIMEDOUT\b/i, 'Network connection timed out', 'The peer did not answer before the client deadline, so a firewall, proxy, unresolvable route or a stalled service may be blocking the request.', ['Check egress rules, proxy settings and the target service health from the same host.', 'Retry once, then raise the client timeout only after the network path is confirmed.'], 'network'),
   rule('git-conflict', /CONFLICT \(|Merge conflict in|^<{7} /, 'Unresolved merge conflict', 'Git could not reconcile overlapping changes.', ['git status', 'Resolve conflict markers, review the combined behavior and rerun tests.'], 'git'),
   rule('pytest-failure', pytestFailed, 'pytest test failed', 'pytest reported a failing test. The linked line is the last traceback frame, where the test stopped; it is not necessarily the root cause.', ['Rerun only the failing test with -vv, for example pytest path/to/test_file.py::test_name -vv.', 'Inspect the values at the linked line and recent changes to the code under test.'], 'tests'),
   rule('test-failure', /^(?:FAIL\s|FAILED\s|AssertionError\b)|\bTests:\s+\d+ failed/, 'Test assertion failed', 'Expected and actual behavior differ; a failing test alone does not establish the root cause.', ['Run the reported test in isolation.', 'Inspect the assertion diff and recent code changes.'], 'tests'),
@@ -206,6 +209,8 @@ export const rules = [
   rule('kubernetes-manifest', kubernetesManifest, 'Kubernetes manifest is invalid', 'kubectl or Helm rejected a manifest that does not parse as YAML or does not match the API schema.', ['kubectl apply --dry-run=server -f <manifest>', 'Compare the reported field with the API schema, for example kubectl explain deployment.spec.template.spec.containers.'], 'infrastructure'),
   rule('python-key', /^KeyError(?::|$)/, 'Python key lookup failed', 'A lookup used a key that the mapping does not have. The linked line is the last project frame of the traceback.', ['Inspect the mapping at the linked line and where its keys are set.', 'For os.environ, check that the variable is set where the command runs.'], 'runtime'),
   rule('python-syntax', /^(?:E +)?SyntaxError(?::|$)/, 'Python syntax error', 'The interpreter could not parse the code. The mistake can be just before the linked line, or the syntax may need a newer Python version.', ['python --version', 'python -m py_compile path/to/file.py'], 'build'),
+  rule('python-indentation', /^(?:E +)?IndentationError(?::|$)/, 'Python indentation error', 'The interpreter could not parse the code because a block has inconsistent indentation. The linked line is where the parser reported it, which can be just after the actual mistake.', ['python --version', 'python -m py_compile path/to/file.py'], 'build'),
+  rule('pip-externally-managed', /^error: externally-managed-environment[ \t]*$/, 'Python environment is externally managed', 'pip refused to install into a Python installation managed by the system package manager (PEP 668).', ['Create and use a virtual environment, for example python -m venv .venv, then install into it.', 'For standalone CLI tools, install with pipx instead.'], 'dependencies'),
   rule('node-require-esm', /\bError \[ERR_REQUIRE_(?:ESM|ASYNC_MODULE)\]: |^\s+code: 'ERR_REQUIRE_(?:ESM|ASYNC_MODULE)',?$/, 'ES module loaded with require()', 'CommonJS code called require() on an ES module that this Node.js version cannot load that way. Modules with top-level await always need import().', ['Use await import() at the reported line, or convert the calling file to an ES module.', 'node --version', 'Node.js 20.19, 22.12 and later can require most ES modules; compare the version in CI with the local one.'], 'runtime'),
   // Last, so that a more specific rule can explain the same line.
   rule('node-unhandled-rejection', nodeRejection, 'Promise rejected without a handler', 'An async function threw, or a promise was rejected, and no code handled it. Node.js 15 and later stop the process.', ['Await the promise inside try/catch, or add .catch() to it, starting at the reported line when present.', 'node --trace-uncaught <script>'], 'runtime'),
@@ -222,10 +227,24 @@ function findingKey({id, location, title}) {
   if (id === 'typescript' || id === 'node-exception') parts.push(title);
   return JSON.stringify(parts);
 }
+// tsc repeats the same code at many lines of one file. Those diagnostics are
+// one finding: the first location, a count and up to three sample locations.
+const MAX_TYPESCRIPT_SAMPLES = 3;
+function typescriptKey(code, file) {
+  return JSON.stringify(['typescript', code, file]);
+}
+function addTypescriptSample(finding, location) {
+  if (finding.sampleLocations.length >= MAX_TYPESCRIPT_SAMPLES) return;
+  const {file, line, column} = location;
+  if (finding.sampleLocations.some(at => at.file === file && at.line === line && at.column === column)) return;
+  finding.sampleLocations.push({file, line, column});
+}
 function exportFinding([key, finding]) {
   // Keep comparison identity out of JSON, Markdown and the public finding object.
   const loc = finding.location;
   const result = {...finding, location: loc && {...loc, file: exportPath(loc.file)}};
+  if (result.sampleLocations)
+    result.sampleLocations = result.sampleLocations.map(at => ({...at, file: exportPath(at.file)}));
   if (result.location?.file === omittedPath || result.id === 'cpp-compiler') privateKeys.set(result, key);
   return result;
 }
@@ -632,7 +651,11 @@ export function analyze(input) {
       const cpp = r.id === 'cpp-compiler' && match;
       let location = cpp ? {file: cpp[1], line: Number(cpp[2]), column: Number(cpp[3])}
         : loc ? {file: loc[1], line: Number(loc[2] || loc[4]), column: Number(loc[3] || loc[5] || 1)} : (r.id.startsWith('python-') ? pythonLocation : null);
-      if (r.id === 'go-build') {
+      if (r.category === 'database') {
+        // "127.0.0.1:5432" is a host and port, not a source location. Without it,
+        // repeated connection retries collapse into one summary item.
+        location = null;
+      } else if (r.id === 'go-build') {
         const header = /^# (\S+)(?: \[(\S+)\])?$/.exec(lines[i-1]);
         // Accept spaces in paths without treating prose before a bare filename as a path.
         if (match[1].includes(' ') && !/^\S*[\\/]/.test(match[1]) && !header) continue;
@@ -694,6 +717,9 @@ export function analyze(input) {
         if (msbuildSummary && findings.has(findingKey({id: r.id, location}))) continue;
       } else if (r.id === 'dotnet-test') {
         location = dotnetTestLocation(lines, i);
+      } else if (r.id === 'net-connect') {
+        // A refused PostgreSQL connection is explained by the database rule.
+        if (rules.find(x => x.id === 'db-connect').pattern.test(line)) continue;
       } else if (r.id === 'js-module') {
         // TS2307 says "Cannot find module" too; the typescript finding covers it.
         if (typescriptError.test(line)) continue;
@@ -739,7 +765,7 @@ export function analyze(input) {
         // Only kubectl's own parse error has a line in the reported file.
         const parse = kubectlParse.exec(line);
         location = parse ? {file: parse[1], line: Number(parse[2])} : null;
-      } else if (r.id === 'python-key' || r.id === 'python-syntax' || (r.id === 'python-import' && !/cannot import name/i.test(line))) {
+      } else if (r.id === 'python-key' || r.id === 'python-syntax' || r.id === 'python-indentation' || (r.id === 'python-import' && !/cannot import name/i.test(line))) {
         // Without a frame the line can be a caught exception or another language's error.
         if (!pythonLocation) continue;
         location = pythonLocation;
@@ -790,12 +816,17 @@ export function analyze(input) {
       explained = true;
       // GCC and Clang report the same missing include from different translation units.
       const header = cpp && cpp[4].match(/^(?:'([^']+)' file not found|(.+): No such file or directory)$/);
-      const key = header ? JSON.stringify([r.id, 'include', header[1] || header[2]]) : findingKey({id:r.id, location, title:detail.title});
+      // One TypeScript finding per code and file, so noisy tsc output stays short.
+      const code = r.id === 'typescript' && location ? typescriptError.exec(line)[1] : null;
+      const key = header ? JSON.stringify([r.id, 'include', header[1] || header[2]])
+        : code ? typescriptKey(code, location.file)
+        : findingKey({id:r.id, location, title:detail.title});
       const existing = findings.get(key);
       // Jest repeats the original failure blocks inside its summary.
       if (existing && jestSummary && jsTestBlock) continue;
       if (existing) {
         existing.occurrences++;
+        if (code) addTypescriptSample(existing, location);
         if (r.id === 'docker-build' && detail.title !== r.title && existing.title === r.title) {
           existing.title = detail.title;
           existing.cause = detail.cause;
@@ -803,7 +834,7 @@ export function analyze(input) {
         }
         continue;
       }
-      findings.set(key, {id:r.id, category:r.category, severity:'error', title:detail.title, cause:detail.cause, confidence:'pattern-match', location, logLine:i+1, evidence:r.id+' at log line '+(i+1), occurrences:1, steps:detail.steps, automaticFix:false});
+      findings.set(key, {id:r.id, category:r.category, severity:'error', title:detail.title, cause:detail.cause, confidence:'pattern-match', location, logLine:i+1, evidence:r.id+' at log line '+(i+1), occurrences:1, steps:detail.steps, automaticFix:false, ...(code ? {sampleLocations:[location]} : {})});
       if (findings.size >= 200) break;
     }
     if (findings.size >= 200) break;
@@ -828,6 +859,30 @@ export function markdown(report) {
   return ['# DevRescue report', '', report.note, '', ...report.findings.flatMap(f=>[
     `## ${safe(f.title)}`, `${f.location ? `${safe(f.location.file).replace(/[^a-zA-Z0-9 .\/-]/g,c=>'&#'+c.charCodeAt(0)+';')}:${f.location.line} · ` : ''}Log line ${f.logLine} · ${f.occurrences} occurrence(s)`, '', `> ${safe(f.evidence)}`, '', safe(f.cause), '', ...f.steps.map(s=>`- ${safe(s)}`), ''
   ]), ...(report.hiddenFindings ? [`_${report.hiddenFindings} more grouped finding(s) hidden by --top. Run without --top to see all._`, ''] : [])].join('\n');
+}
+export function summaryLine(report) {
+  const findings = report.findings ?? [];
+  const total = findings.reduce((sum, f) => sum + (f.occurrences ?? 1), 0);
+  const signatures = findings.length;
+  let topCategory = 'none';
+  if (signatures > 0) {
+    const counts = new Map();
+    for (const f of findings) {
+      const cat = f.category || 'unknown';
+      const entry = counts.get(cat) ?? {occurrences: 0, groups: 0};
+      entry.occurrences += f.occurrences ?? 1;
+      entry.groups += 1;
+      counts.set(cat, entry);
+    }
+    let best = null;
+    for (const [cat, stats] of counts) {
+      if (!best || stats.occurrences > best.occurrences || (stats.occurrences === best.occurrences && stats.groups > best.groups)) {
+        best = {cat, ...stats};
+      }
+    }
+    topCategory = best.cat;
+  }
+  return `DevRescue: ${total} ${total === 1 ? 'finding' : 'findings'} (${signatures} ${signatures === 1 ? 'signature' : 'signatures'}) · top category: ${topCategory}`;
 }
 
 

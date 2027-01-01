@@ -1,0 +1,5 @@
+Error: connect ECONNREFUSED 127.0.0.1:3000
+Error: connect ETIMEDOUT 203.0.113.10:443
+Error: getaddrinfo ENOTFOUND api.internal.example
+Error: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)
+Error: unable to verify leaf signature (UNABLE_TO_VERIFY_LEAF_SIGNATURE)
