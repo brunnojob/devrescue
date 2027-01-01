@@ -185,7 +185,7 @@ test('database diagnostics distinguish unique violations and deadlocks from migr
 });
 
 test('all supported rule families have executable fixtures',()=>{
- const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','ENOTFOUND','CERT_HAS_EXPIRED','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
+ const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','ENOTFOUND','ECONNREFUSED 127.0.0.1:3000','ETIMEDOUT 203.0.113.10:443','CERT_HAS_EXPIRED','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
  samples.push('src/main.cc:5:1: error: expected expression');
  samples.push('main.go:4:9: undefined: value', '--- FAIL: TestTotal', 'panic: runtime error: index out of range', 'WARNING: DATA RACE\nRead at 0x00c00001c0b8 by goroutine 7:', '│ Error: Missing required argument');
  samples.push('error[E0308]: mismatched types\n --> src/main.rs:4:18', "thread 'main' panicked at src/main.rs:2:5:");
@@ -1434,4 +1434,22 @@ test('Docker build diagnostics do not treat a non-Docker error or normal instruc
   assert.match(killed.title, /killed.*exit 137/i);
   assert.doesNotMatch(killed.title, /OOM/i);
   assert.match(killed.cause, /may|possible|commonly/i);
+});
+
+test('network and TLS error signatures match with hints and avoid false positives', () => {
+  const expected = ['network-refused', 'network-timeout', 'dns', 'tls', 'tls'];
+  const lines = readFileSync(new URL('./fixtures/network-tls-errors.txt', import.meta.url), 'utf8').trim().split(/\r?\n/);
+  assert.equal(lines.length, expected.length);
+  lines.forEach((line, idx) => {
+    const report = analyze(line);
+    assert.deepEqual(report.findings.map(f => f.id), [expected[idx]], line);
+    assert.equal(report.findings[0].category, 'network', line);
+    assert.ok(report.findings[0].cause.length > 0, line);
+    assert.ok(report.findings[0].steps.length > 0, line);
+  });
+  assert.deepEqual(analyze('Error: connect ECONNREFUSED 127.0.0.1:5432').findings.map(f => f.id), ['db-connect']);
+  const nonErrors = readFileSync(new URL('./fixtures/network-tls-non-errors.txt', import.meta.url), 'utf8').trim().split(/\r?\n/);
+  for (const line of nonErrors) {
+    assert.equal(analyze(line).recognized, false, line);
+  }
 });
