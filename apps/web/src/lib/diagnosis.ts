@@ -82,6 +82,34 @@ export const PLAYBOOKS: Record<string, Playbook> = {
     fix: ["Add your user to the docker group, then log out and back in."],
     verify: "docker ps",
   },
+  "docker-build": {
+    area: "build",
+    fix: [
+      "Rerun the build with plain progress and fix the failing Dockerfile stage or its inputs.",
+    ],
+    verify: "docker build --progress=plain .",
+  },
+  "docker-copy-missing": {
+    area: "build",
+    fix: [
+      "Check the COPY source path, the selected build context and .dockerignore for the missing file.",
+    ],
+    verify: "docker build --progress=plain .",
+  },
+  "docker-build-oom": {
+    area: "environment",
+    fix: [
+      "Inspect Docker or runner memory limits and reduce parallel build jobs before raising memory.",
+    ],
+    verify: "docker stats --no-stream",
+  },
+  "docker-port": {
+    area: "environment",
+    fix: [
+      "Find the container or process using the published port, then change the host port mapping or stop the conflicting service.",
+    ],
+    verify: "docker compose ps",
+  },
   "pg-connection": {
     area: "environment",
     fix: ["Start the database or correct host/port/credentials in DATABASE_URL."],

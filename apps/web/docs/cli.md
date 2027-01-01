@@ -40,7 +40,7 @@ The root Action uses its own 20-rule engine. This example pins an earlier source
 
 The preceding workflow steps must create `ci.log`; this action does not capture
 other steps' logs automatically. The sanitized Markdown report is printed and
-appended to the GitHub job summary. The path must stay inside the workspace. The web companion has 21 rules. Both use a 2 MiB limit. See [analysis limits and export changes](../../../docs/LIMITATIONS.md).
+appended to the GitHub job summary. The path must stay inside the workspace. The web companion has 25 rules. Both use a 2 MiB limit. See [analysis limits and export changes](../../../docs/LIMITATIONS.md).
 
 ## Prepare a release
 

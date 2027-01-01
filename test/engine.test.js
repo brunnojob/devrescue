@@ -225,7 +225,7 @@ test('network, DNS and certificate signatures report their own diagnostic hint',
  }
 });
 test('all supported rule families have executable fixtures',()=>{
- const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','SQLITE_BUSY: database is locked','ENOTFOUND','CERT_HAS_EXPIRED','ECONNREFUSED 127.0.0.1:3000','ETIMEDOUT','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
+ const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','Bind for 0.0.0.0:8080 failed: port is already allocated','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','SQLITE_BUSY: database is locked','ENOTFOUND','CERT_HAS_EXPIRED','ECONNREFUSED 127.0.0.1:3000','ETIMEDOUT','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
  samples.push('src/main.cc:5:1: error: expected expression');
  samples.push('main.go:4:9: undefined: value', '--- FAIL: TestTotal', 'panic: runtime error: index out of range', 'WARNING: DATA RACE\nRead at 0x00c00001c0b8 by goroutine 7:', '│ Error: Missing required argument');
  samples.push('error[E0308]: mismatched types\n --> src/main.rs:4:18', "thread 'main' panicked at src/main.rs:2:5:");
@@ -1545,11 +1545,53 @@ test('Docker build diagnostics do not treat a non-Docker error or normal instruc
     'write /tmp/demo: no space left on device',
     'process exited with exit code 137',
     'COPY completed: file not found in optional manifest was ignored',
-  ]) assert.ok(!analyze(line).findings.some(f => f.id === 'docker-build'), line);
+    'INFO: port is already allocated for the test fixture',
+  ]) assert.ok(!analyze(line).findings.some(f => ['docker-build', 'docker-port'].includes(f.id)), line);
   const killed = analyze('ERROR: failed to solve: process "/bin/sh -c make" did not complete successfully: exit code: 137').findings.find(f => f.id === 'docker-build');
   assert.match(killed.title, /killed.*exit 137/i);
   assert.doesNotMatch(killed.title, /OOM/i);
   assert.match(killed.cause, /may|possible|commonly/i);
+  const fixture = name => readFileSync(resolve('test/fixtures', name), 'utf8');
+  assert.deepEqual(analyze(fixture('docker-non-failures.txt')).findings, []);
+});
+
+test('Docker build and Compose fixtures point at the failing line with a next step', () => {
+  const fixture = name => readFileSync(resolve('test/fixtures', name), 'utf8');
+  const copy = analyze(fixture('docker-copy-missing.log'));
+  assert.deepEqual(copy.findings.map(f => [f.id, f.title, f.logLine, f.category]), [
+    ['docker-build', 'Docker build source missing', 1, 'containers'],
+  ]);
+  assert.match(copy.findings[0].steps.join(' '), /build context|dockerignore/i);
+
+  const oom = analyze(fixture('docker-oom.log'));
+  assert.deepEqual(oom.findings.map(f => [f.id, f.logLine]), [['memory', 2], ['docker-build', 2]]);
+  const buildOom = oom.findings.find(f => f.id === 'docker-build');
+  assert.match(buildOom.title, /killed.*exit 137/i);
+  assert.match(buildOom.cause, /memory|SIGKILL/i);
+  assert.match(buildOom.steps.join(' '), /memory limits.*parallel/i);
+
+  const port = analyze(fixture('docker-compose-port.log'));
+  assert.deepEqual(port.findings.map(f => [f.id, f.title, f.logLine, f.category]), [
+    ['docker-port', 'Docker port is already allocated', 5, 'containers'],
+  ]);
+  assert.match(port.findings[0].steps.join(' '), /docker ps/);
+  assert.match(port.findings[0].steps.join(' '), /port mapping/i);
+  assert.ok(!markdown(port).includes('demo-web-1'));
+});
+
+test('Docker port allocation diagnostics also recognize bare and Compose errors', () => {
+  for (const line of [
+    'ERROR: for web Cannot start service web: driver failed programming external connectivity on endpoint web: Bind for 0.0.0.0:80 failed: port is already allocated',
+    'Error: port is already allocated',
+    'port is already allocated',
+  ]) assert.deepEqual(analyze(line).findings.map(f => f.id), ['docker-port'], line);
+  for (const line of [
+    'INFO: port is already allocated for the test fixture',
+    '#7 [builder 2/4] RUN echo "port is already allocated"',
+  ]) assert.equal(analyze(line).recognized, false, line);
+  const repeated = analyze('Bind for 0.0.0.0:8080 failed: port is already allocated\nBind for 0.0.0.0:8080 failed: port is already allocated');
+  assert.equal(repeated.findings.length, 1);
+  assert.equal(repeated.findings[0].occurrences, 2);
 });
 
 test('network and TLS error signatures match with hints and avoid false positives', () => {

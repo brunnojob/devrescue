@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { analyze, compareLogs, redact, stripAnsi, toJSON } from "./analyzer";
 import { SAMPLES } from "./samples";
 import { translate } from "./preferences";
@@ -7,6 +9,7 @@ import { translate } from "./preferences";
 // so a raw index yields string | undefined. Keep the fallback in one place.
 const sample = (name: string) => SAMPLES[name] ?? "";
 const ids = (s: string) => analyze(s).findings.map((f) => f.ruleId);
+const fixture = (name: string) => readFileSync(resolve("src/lib/fixtures", name), "utf8");
 
 describe("analyzer", () => {
   it("strips ANSI", () => expect(stripAnsi("\x1b[31mred\x1b[0m")).toBe("red"));
@@ -80,5 +83,37 @@ describe("analyzer", () => {
     const c = compareLogs("Error: listen EADDRINUSE :::3000", "npm ERR! code ERESOLVE");
     expect(c.resolved[0]?.ruleId).toBe("eaddrinuse");
     expect(c.introduced[0]?.ruleId).toBe("npm-eresolve");
+  });
+  it("detects Docker build and Compose failures with hints and evidence lines", () => {
+    const copy = analyze(fixture("docker-copy-missing.log")).findings;
+    expect(copy.map((f) => f.ruleId)).toEqual(["docker-copy-missing"]);
+    expect(copy[0]?.category).toBe("docker");
+    expect(copy[0]?.evidence[0]).toMatch(/^L1: COPY failed: file not found/);
+    expect(copy[0]?.commands[0]).toContain("docker build --progress=plain");
+    expect(copy[0]?.explanation).toMatch(/build context|COPY/i);
+
+    const oom = analyze(fixture("docker-oom.log")).findings;
+    expect(oom.map((f) => f.ruleId)).toEqual(expect.arrayContaining(["docker-build-oom", "oom"]));
+    expect(oom.map((f) => f.ruleId)).not.toContain("docker-build");
+    const buildOom = oom.find((f) => f.ruleId === "docker-build-oom");
+    expect(buildOom?.title).toMatch(/exit 137/);
+    expect(buildOom?.evidence[0]).toMatch(/^L2: .*exit code: 137$/);
+    expect(buildOom?.commands.join(" ")).toMatch(/docker build --progress=plain/);
+    expect(buildOom?.warnings.join(" ")).toMatch(/memory/i);
+
+    const port = analyze(fixture("docker-compose-port.log")).findings;
+    expect(port.map((f) => f.ruleId)).toEqual(["docker-port"]);
+    expect(port[0]?.title).toBe("Docker port is already allocated");
+    expect(port[0]?.evidence[0]).toMatch(/^L5: .*port is already allocated/);
+    expect(port[0]?.commands.join(" ")).toMatch(/docker ps/);
+    expect(port[0]?.warnings.join(" ")).toMatch(/Confirm which container/i);
+
+    expect(ids("ERROR: failed to solve: failed to read dockerfile")).toEqual(["docker-build"]);
+    expect(
+      ids(
+        'ERROR: failed to solve: failed to compute cache key: failed to calculate checksum of ref demo: "/package.json": not found',
+      ),
+    ).toEqual(["docker-copy-missing"]);
+    expect(analyze(fixture("docker-non-failures.txt")).findings).toEqual([]);
   });
 });

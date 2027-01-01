@@ -1,0 +1,6 @@
+#7 [builder 2/4] RUN echo "failed to solve: demo"
+#8 [builder 3/4] COPY package.json .
+COPY completed: file not found in optional manifest was ignored
+INFO: port is already allocated for the test fixture
+INFO: runtime port 8080 is reserved by the compose profile
+solver: failed to solve the equation
