@@ -96,7 +96,7 @@ const RULES: Rule[] = [
     severity: "error",
     confidence: 0.95,
     pattern:
-      /(?<![\w./\\-])([\w./\\-]+\.(?:tsx?|mts|cts))[(:](\d+)[,:](\d+)\)?:?\s*(?:-\s*)?error\s+(TS\d+):\s*(.+)/,
+      /(?<![\w./\\-])([\w./\\-]+\.(?:tsx?|mts|cts))[(:](\d+)[,:](\d+)\)?:?\s*(?:-\s*)?error\s+(TS\d{1,5}):\s*(.+)/,
     location: (m) => `${m[1]}:${m[2]}:${m[3]}`,
     key: (m) => `${m[4]}|${m[1]}`,
     explanation:

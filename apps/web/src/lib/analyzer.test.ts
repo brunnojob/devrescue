@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { analyze, compareLogs, redact, stripAnsi } from "./analyzer";
+import { translate } from "./preferences";
 import { SAMPLES } from "./samples";
 
 // SAMPLES is indexed by display name, and tsconfig sets noUncheckedIndexedAccess,
@@ -43,11 +44,16 @@ describe("analyzer", () => {
     expect(ts).toHaveLength(3);
     const grouped = ts.find((f) => f.location === "src/api.ts:12:3")!;
     expect(grouped.title).toBe("TypeScript error TS2322");
+    expect(translate(grouped.title, "pt")).toBe("Erro de compilação TypeScript TS2322");
+    expect(translate(grouped.title, "en")).toBe(grouped.title);
     expect(grouped.occurrences).toBe(2);
     expect(grouped.evidence).toHaveLength(2);
     expect(grouped.evidence[1]).toContain("Type 'boolean'");
     expect(ts.find((f) => f.location === "src/api.ts:20:1")?.title).toBe("TypeScript error TS2307");
     expect(ts.find((f) => f.location === "src/other.ts:4:2")?.occurrences).toBe(1);
+  });
+  it("does not treat arbitrary digit strings as diagnostic codes", () => {
+    expect(ids("a.ts(1,1): error TS12345678901234567890: details")).not.toContain("ts-diagnostic");
   });
   it("missing module supersedes traceback", () => {
     const i = ids(sample("Python service"));

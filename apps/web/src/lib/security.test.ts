@@ -14,9 +14,11 @@ it("bounds bytes, lines, groups and regex inputs before rendering", () => {
   expect(analyze("A".repeat(MAX_BYTES)).truncated).toBe(true);
   const lines = Array.from(
     { length: 201 },
-    (_, i) => "file.ts(" + i + ",3): error TS2322: details",
+    (_, i) => `file-${i}.ts(1,3): error TS2322: details`,
   );
-  expect(analyze(lines.join("\n")).findings).toHaveLength(200);
+  const capped = analyze(lines.join("\n"));
+  expect(capped.findings).toHaveLength(200);
+  expect(capped.truncated).toBe(true);
   expect(
     sourceHints(
       { ruleId: "typescript", evidence: ["Cannot find name '('."] },

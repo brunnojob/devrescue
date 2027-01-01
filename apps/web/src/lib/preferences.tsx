@@ -14,7 +14,10 @@ export const THEMES = [
 export type Theme = (typeof THEMES)[number];
 const translations: Record<string, string> = portuguese;
 export function translate(text: string, language: Language): string {
-  return language === "pt" ? (translations[text] ?? text) : text;
+  if (language !== "pt") return text;
+  const code = /^TypeScript error (TS\d{1,5})$/.exec(text)?.[1];
+  if (code) return `${translations["TypeScript compile error"]} ${code}`;
+  return translations[text] ?? text;
 }
 const Preferences = createContext({
   language: "en" as Language,
