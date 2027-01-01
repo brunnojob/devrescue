@@ -239,7 +239,7 @@ const RULES = [
         severity: "error",
         confidence: 0.95,
         pattern: /\bBind for \S+:(\d{1,5}) failed:\s*port is already allocated\b|\bdriver failed programming external connectivity\b[^\r\n]{0,512}\bport is already allocated\b|^Error:.*\bport is already allocated\b|^port is already allocated$/i,
-        key: (m) => m[1] || "docker-port",
+        key: (m) => /\bBind for \S+:(\d{1,5}) failed:/.exec(m.input ?? "")?.[1] || "docker-port",
         explanation: "A published container port is already bound on the host, often by another container or a local service.",
         commands: [
             'docker ps --format "table {{.Names}}\\t{{.Ports}}"',

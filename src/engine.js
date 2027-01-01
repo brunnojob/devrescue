@@ -225,7 +225,7 @@ function exportPath(name) {
 }
 function findingKey({id, location, title}) {
   const parts = [id, location?.file, location?.line];
-  if (id === 'typescript' || id === 'node-exception') parts.push(title);
+  if (id === 'typescript' || id === 'node-exception' || id === 'docker-port') parts.push(title);
   return JSON.stringify(parts);
 }
 // tsc repeats the same code at many lines of one file. Those diagnostics are
@@ -255,6 +255,9 @@ function comparisonKey(finding) {
   const key = privateKeys.get(finding);
   if (!key) throw new Error('Compare the original logs to distinguish omitted paths.');
   return key;
+}
+function dockerPort(line) {
+  return /\bBind for \S+:(\d{1,5}) failed:\s*port is already allocated\b/i.exec(line)?.[1] ?? null;
 }
 function dockerBuildDetails(line, base) {
   if (/no space left on device/i.test(line)) {
@@ -652,9 +655,10 @@ export function analyze(input) {
       const cpp = r.id === 'cpp-compiler' && match;
       let location = cpp ? {file: cpp[1], line: Number(cpp[2]), column: Number(cpp[3])}
         : loc ? {file: loc[1], line: Number(loc[2] || loc[4]), column: Number(loc[3] || loc[5] || 1)} : (r.id.startsWith('python-') ? pythonLocation : null);
-      if (r.category === 'database') {
-        // "127.0.0.1:5432" is a host and port, not a source location. Without it,
-        // repeated connection retries collapse into one summary item.
+      if (r.category === 'database' || r.id === 'docker-port') {
+        // "127.0.0.1:5432" and "0.0.0.0:8080" are host and port, not a source
+        // location. Repeated connection retries collapse into one summary item;
+        // docker-port keeps separate ports apart through its title.
         location = null;
       } else if (r.id === 'go-build') {
         const header = /^# (\S+)(?: \[(\S+)\])?$/.exec(lines[i-1]);
@@ -805,7 +809,9 @@ export function analyze(input) {
           if (repeated) continue;
         }
       }
+      const boundPort = r.id === 'docker-port' ? dockerPort(line) : null;
       const detail = r.id === 'docker-build' ? dockerBuildDetails(line, r)
+        : r.id === 'docker-port' && boundPort ? {...r, title: `Docker port ${boundPort} is already allocated`}
         : r.id === 'typescript' ? typescriptDetails(line, r)
         : r.id === 'python-import' ? pythonImportDetails(line, r)
         : r.id === 'rust-compiler' ? rustDetails(lines, i, match[1] || match[5], r)

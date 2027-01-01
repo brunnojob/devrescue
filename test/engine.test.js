@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {analyze,sanitize,redact,compare,markdown,junit,MAX_BYTES,rules} from '../src/engine.js';
+import {analyze,sanitize,redact,compare,markdown,junit,sarif,MAX_BYTES,rules} from '../src/engine.js';
 test('deduplicates exact compiler locations and groups one code per file',()=>{
  const r=analyze('src/api.ts(45,7): error TS2322: mismatch\nsrc/api.ts(45,7): error TS2322: mismatch\nsrc/api.ts:46:2 error TS2322: mismatch');
  assert.equal(r.findings.length,1);assert.equal(r.findings[0].occurrences,3);assert.deepEqual(r.findings[0].location,{file:'src/api.ts',line:45,column:7});
@@ -1572,11 +1572,15 @@ test('Docker build and Compose fixtures point at the failing line with a next st
 
   const port = analyze(fixture('docker-compose-port.log'));
   assert.deepEqual(port.findings.map(f => [f.id, f.title, f.logLine, f.category]), [
-    ['docker-port', 'Docker port is already allocated', 5, 'containers'],
+    ['docker-port', 'Docker port 8080 is already allocated', 5, 'containers'],
   ]);
+  assert.equal(port.findings[0].location, null);
   assert.match(port.findings[0].steps.join(' '), /docker ps/);
   assert.match(port.findings[0].steps.join(' '), /port mapping/i);
   assert.ok(!markdown(port).includes('demo-web-1'));
+  assert.ok(!markdown(port).includes('0.0.0.0:8080'));
+  assert.ok(!JSON.stringify(port).includes('0.0.0.0:8080'));
+  assert.equal(sarif(port).runs[0].results[0].locations, undefined);
 });
 
 test('Docker port allocation diagnostics also recognize bare and Compose errors', () => {
@@ -1592,6 +1596,18 @@ test('Docker port allocation diagnostics also recognize bare and Compose errors'
   const repeated = analyze('Bind for 0.0.0.0:8080 failed: port is already allocated\nBind for 0.0.0.0:8080 failed: port is already allocated');
   assert.equal(repeated.findings.length, 1);
   assert.equal(repeated.findings[0].occurrences, 2);
+
+  const ports = analyze([
+    'Error response from daemon: driver failed programming external connectivity on endpoint demo-web-1: Bind for 0.0.0.0:8080 failed: port is already allocated',
+    'Error response from daemon: driver failed programming external connectivity on endpoint demo-api-1: Bind for 0.0.0.0:9090 failed: port is already allocated',
+  ].join('\n'));
+  assert.deepEqual(ports.findings.map(f => [f.id, f.title, f.logLine, f.location, f.occurrences]), [
+    ['docker-port', 'Docker port 8080 is already allocated', 1, null, 1],
+    ['docker-port', 'Docker port 9090 is already allocated', 2, null, 1],
+  ]);
+  assert.ok(!JSON.stringify(ports).includes('0.0.0.0:8080'));
+  assert.equal(compare(analyze('Bind for 0.0.0.0:8080 failed: port is already allocated'),
+    analyze('Bind for 0.0.0.0:9090 failed: port is already allocated')).added.length, 1);
 });
 
 test('network and TLS error signatures match with hints and avoid false positives', () => {

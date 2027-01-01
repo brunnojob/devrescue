@@ -104,9 +104,18 @@ describe("analyzer", () => {
     const port = analyze(fixture("docker-compose-port.log")).findings;
     expect(port.map((f) => f.ruleId)).toEqual(["docker-port"]);
     expect(port[0]?.title).toBe("Docker port is already allocated");
+    expect(port[0]?.location).toBeUndefined();
     expect(port[0]?.evidence[0]).toMatch(/^L5: .*port is already allocated/);
     expect(port[0]?.commands.join(" ")).toMatch(/docker ps/);
     expect(port[0]?.warnings.join(" ")).toMatch(/Confirm which container/i);
+    expect(toJSON(analyze(fixture("docker-compose-port.log")))).not.toContain("0.0.0.0:8080");
+    const twoPorts = analyze(
+      [
+        "Error response from daemon: driver failed programming external connectivity on endpoint demo-web-1: Bind for 0.0.0.0:8080 failed: port is already allocated",
+        "Error response from daemon: driver failed programming external connectivity on endpoint demo-api-1: Bind for 0.0.0.0:9090 failed: port is already allocated",
+      ].join("\n"),
+    ).findings.filter((f) => f.ruleId === "docker-port");
+    expect(twoPorts).toHaveLength(2);
 
     expect(ids("ERROR: failed to solve: failed to read dockerfile")).toEqual(["docker-build"]);
     expect(
