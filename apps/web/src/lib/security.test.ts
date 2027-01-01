@@ -12,10 +12,7 @@ it("bounds bytes, lines, groups and regex inputs before rendering", () => {
   for (const invalid of ["a\0b", "PK\x03\x04"]) expect(() => analyze(invalid)).toThrow();
   expect(analyze("\n".repeat(60000))).toMatchObject({ truncated: true, lineCount: 60000 });
   expect(analyze("A".repeat(MAX_BYTES)).truncated).toBe(true);
-  const lines = Array.from(
-    { length: 201 },
-    (_, i) => `file-${i}.ts(1,3): error TS2322: details`,
-  );
+  const lines = Array.from({ length: 201 }, (_, i) => `file-${i}.ts(1,3): error TS2322: details`);
   const capped = analyze(lines.join("\n"));
   expect(capped.findings).toHaveLength(200);
   expect(capped.truncated).toBe(true);
