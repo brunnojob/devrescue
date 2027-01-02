@@ -76,6 +76,10 @@ export function redact(value) {
 const rule = (id, pattern, title, cause, steps, category = 'environment') => ({id, pattern, title, cause, steps, category});
 const compilerError = /^(.{1,512}\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx)):(\d{1,9}):(\d{1,9}): (?:fatal )?error: (.+)$/i;
 const goTest = /^[ \t]*--- FAIL: ((?:Test|Example|Benchmark|Fuzz)(?![a-z])\S*)(?: \(\d+(?:\.\d+)?s\))?[ \t]*$/;
+const goModuleMessage = /(?:cannot find package "[^"\r\n]+" in any of:$|no required module provides package [^\s;]+(?:; to add it:)?$|cannot find module providing package [^\s:]+(?:: \S|$)|missing go\.sum entry for module providing package \S+|package \S+ is not in (?:std|GOROOT) \([^)\r\n]+\)$)/;
+const goModule = new RegExp(
+  String.raw`^(?:((?:[A-Za-z]:)?[^\s:][^:\t]*\.go):([1-9]\d{0,8}):([1-9]\d{0,8}):[ \t]+)?${goModuleMessage.source}|^\timports \S+: cannot find package "[^"\r\n]+" in any of:$|^go: (?:go\.mod file not found in current directory or any parent directory|cannot find main module, but found )`
+);
 // pytest's short test summary names the test; its FAILURES section, under a
 // "____ Class.test ____" header, prints each traceback frame as "file.py:N: ...".
 const pytestFailed = /^FAILED\s+((?:[A-Za-z]:)?[^\s:][^:]*\.py)::(.+?)(?: - .*)?$/;
@@ -186,6 +190,7 @@ export const rules = [
   rule('pytest-failure', pytestFailed, 'pytest test failed', 'pytest reported a failing test. The linked line is the last traceback frame, where the test stopped; it is not necessarily the root cause.', ['Rerun only the failing test with -vv, for example pytest path/to/test_file.py::test_name -vv.', 'Inspect the values at the linked line and recent changes to the code under test.'], 'tests'),
   rule('test-failure', /^(?:FAIL\s|FAILED\s|AssertionError\b)|\bTests:\s+\d+ failed/, 'Test assertion failed', 'Expected and actual behavior differ; a failing test alone does not establish the root cause.', ['Run the reported test in isolation.', 'Inspect the assertion diff and recent code changes.'], 'tests'),
   rule('cpp-compiler', compilerError, 'C/C++ compilation failed', 'The compiler rejected a source file or included header.', ['Check the first diagnostic at the indicated location.', 'For missing headers, verify the include paths and build dependencies.'], 'build'),
+  rule('go-module', goModule, 'Go module or package not found', 'Go could not resolve an imported package or module from go.mod, go.sum or the configured module cache.', ['Run go mod tidy or go get <package> and review changes to go.mod and go.sum.', 'Check the import path and go env GOPROXY / GOPRIVATE if the module is private.'], 'dependencies'),
   rule('go-build', /^((?:[A-Za-z]:)?[^\s:][^:\t]*\.go):([1-9]\d{0,8}):([1-9]\d{0,8}):[ \t]+(?!(?:warning|note|info):)\S/, 'Go build diagnostic', 'Later compiler errors can follow from the first diagnostic.', ['Check the names and types at the reported file, line and column against their declarations.', 'go build <package>'], 'build'),
   rule('go-test', goTest, 'Go test failed', 'Go reported a failing test or subtest.', ['Review the assertion and the test input at the reported line.', 'go test -run <TestName> -v <package>'], 'tests'),
   rule('go-panic', /^panic: \S/, 'Go panic', 'A panic interrupted the running goroutine.', ['Inspect the first application frame and the values passed to that call.', 'Reproduce the panic locally with the same input and Go version.'], 'runtime'),
@@ -655,7 +660,20 @@ export function analyze(input) {
         // "127.0.0.1:5432" is a host and port, not a source location. Without it,
         // repeated connection retries collapse into one summary item.
         location = null;
+      } else if (r.id === 'go-module') {
+        const header = /^# (\S+)(?: \[(\S+)\])?$/.exec(lines[i-1]);
+        if (match[1]) {
+          if (match[1].includes(' ') && !/^\S*[\\/]/.test(match[1]) && !header) continue;
+          location = {file: match[1], line: Number(match[2]), column: Number(match[3])};
+        } else {
+          location = null;
+        }
+        if (header) {
+          const tested = header[2]?.match(/^(.+)\.test$/)?.[1];
+          failedBuildPackages.add(tested && header[1] === tested + '_test' ? tested : header[1]);
+        }
       } else if (r.id === 'go-build') {
+        if (goModule.test(line)) continue;
         const header = /^# (\S+)(?: \[(\S+)\])?$/.exec(lines[i-1]);
         // Accept spaces in paths without treating prose before a bare filename as a path.
         if (match[1].includes(' ') && !/^\S*[\\/]/.test(match[1]) && !header) continue;
@@ -721,8 +739,8 @@ export function analyze(input) {
         // A refused PostgreSQL connection is explained by the database rule.
         if (rules.find(x => x.id === 'db-connect').pattern.test(line)) continue;
       } else if (r.id === 'js-module') {
-        // TS2307 says "Cannot find module" too; the typescript finding covers it.
-        if (typescriptError.test(line)) continue;
+        // TS2307 and Go module errors say "Cannot find module" too; their own findings cover them.
+        if (typescriptError.test(line) || goModule.test(line)) continue;
         const webpack = webpackHeader.exec(lines[i-1] ?? '');
         if (/\[ERROR\] Could not resolve\b/.test(line)) location = esbuildFrame(lines, i);
         // Vite names only the importing file, with no line to point at.
@@ -790,7 +808,7 @@ export function analyze(input) {
         // Jest and Vitest failures are reported per test, with a location.
         if (jsTestBlock || (/^FAIL\s/.test(line) && jestFileHasBlocks(lines, i))) continue;
         if (/\bTests:\s+\d+ failed/.test(line) && [...findings.values()].some(f => f.id === 'js-test-failure')) continue;
-        const buildSummary = /^FAIL\t(\S+)\s+\[build failed\]$/.exec(line);
+        const buildSummary = /^FAIL\t(\S+)\s+\[(?:build|setup) failed\]$/.exec(line);
         if (buildSummary) {
           const pkg = buildSummary[1];
           // Use the summary once if the source path could not distinguish pkg from pkg_test.

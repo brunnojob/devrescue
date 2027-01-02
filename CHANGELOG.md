@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Report missing Go modules and packages (`cannot find package`, `no required module provides package`, `cannot find module providing package`, missing `go.sum` entries, packages not in `std`/`GOROOT`, and missing `go.mod`) as `go-module` dependency findings at the importing `.go` location when present, without duplicating them as `go-build` or generic `[setup failed]` summaries (#98).
 - Add compact Node, Python, Docker and TypeScript sample buttons to the workbench: one click loads a sanitized log into the input box and analyzes it locally (#104).
 - Add `analyze --exit-on-error`, an alias of `--fail-on-findings`, to exit with status 1 when at least one failure signature matched and 0 for a clean log.
 
