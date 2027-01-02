@@ -227,7 +227,7 @@ test('network, DNS and certificate signatures report their own diagnostic hint',
 test('all supported rule families have executable fixtures',()=>{
  const samples=['npm error ERESOLVE','ERR_PNPM_OUTDATED_LOCKFILE','YN0028: The lockfile would have been modified','npm ci requires lock sync','Missing script: test','Cannot find module x','ModuleNotFoundError: No module named x','ImportError: cannot import name x','error TS1234: x','EADDRINUSE','ENOSPC','OOMKilled','EACCES','Cannot connect to the Docker daemon','exec format error','ERROR [builder 4/6] RUN npm ci','password authentication failed','relation "foo" does not exist','ECONNREFUSED 5432','duplicate key value violates unique constraint','deadlock detected','SQLITE_BUSY: database is locked','ENOTFOUND','CERT_HAS_EXPIRED','ECONNREFUSED 127.0.0.1:3000','ETIMEDOUT','CONFLICT (content)','FAILED tests/test_x.py::test_y - assert 1 == 2','FAIL test'];
  samples.push('src/main.cc:5:1: error: expected expression');
- samples.push('main.go:4:9: undefined: value', '--- FAIL: TestTotal', 'panic: runtime error: index out of range', 'WARNING: DATA RACE\nRead at 0x00c00001c0b8 by goroutine 7:', '│ Error: Missing required argument');
+ samples.push('main.go:5:2: cannot find package "example.invalid/missing" in any of:', 'main.go:4:9: undefined: value', '--- FAIL: TestTotal', 'panic: runtime error: index out of range', 'WARNING: DATA RACE\nRead at 0x00c00001c0b8 by goroutine 7:', '│ Error: Missing required argument');
  samples.push('error[E0308]: mismatched types\n --> src/main.rs:4:18', "thread 'main' panicked at src/main.rs:2:5:");
  samples.push('error: linker `cc` not found', 'error: failed to run custom build command for `a v0.1.0`', 'error: no matching package named `a` found',
   'error: the lock file /app/Cargo.lock needs to be updated but --locked was passed to prevent this', 'error: unclosed table, expected `]`\n --> Cargo.toml:5:14');
@@ -1575,4 +1575,37 @@ test('database ports must match exactly before suppressing generic connection er
     assert.deepEqual(analyze('connect ECONNREFUSED 127.0.0.1:' + port).findings.map(f => f.id),
       [port === 5432 || port === 3306 ? 'db-connect' : 'net-connect']);
   }
+});
+
+test('Go module and package resolution errors are reported with source locations and without duplicating build diagnostics', () => {
+  const log = readFileSync(resolve('test/fixtures/go-module-failures.txt'), 'utf8');
+  const report = analyze(log);
+  assert.deepEqual(report.findings.map(f => [f.id, f.category, f.location, f.occurrences]), [
+    ['go-module', 'dependencies', {file: './cmd/app/main.go', line: 5, column: 2}, 1],
+    ['go-module', 'dependencies', {file: './pkg/store/db.go', line: 12, column: 2}, 1],
+    ['go-module', 'dependencies', {file: './pkg/store/cache.go', line: 8, column: 2}, 1],
+    ['go-module', 'dependencies', {file: './pkg/store/std.go', line: 4, column: 2}, 1],
+    ['go-module', 'dependencies', null, 3],
+  ]);
+  assert.ok(!JSON.stringify(report).includes('github.com/example/missing'));
+  assert.ok(report.findings.every(f => f.steps.some(s => s.includes('go mod tidy'))));
+  const mainModule = analyze('go: cannot find main module, but found .git/config in /repo');
+  assert.deepEqual(mainModule.findings.map(f => [f.id, f.location]), [['go-module', null]]);
+  const standalone = analyze('cannot find package "github.com/example/x" in any of:');
+  assert.deepEqual(standalone.findings.map(f => [f.id, f.location]), [['go-module', null]]);
+});
+
+test('Go module lookalike messages and non-error lines report nothing', () => {
+  const log = readFileSync(resolve('test/fixtures/go-module-non-failures.txt'), 'utf8');
+  assert.equal(analyze(log).recognized, false);
+});
+
+test('Go module patterns stay linear on long lines', () => {
+  const longLines = [
+    'cannot find package "' + 'a'.repeat(8000) + '"',
+    'a/'.repeat(4000) + 'main.go:5:2: warning: cannot find package "x" in any of:',
+  ].join('\n');
+  const start = performance.now();
+  assert.equal(analyze(longLines).recognized, false);
+  assert.ok(performance.now() - start < 500);
 });

@@ -1,0 +1,6 @@
+INFO: cannot find package in local mirror, retrying
+warning: go.mod file not found in optional cache directory
+    good_test.go:7: cannot find package "github.com/example/mock" in any of:
+log record file.go:5:6: cannot find package "github.com/example/mock" in any of:
+main.go:5:2: warning: cannot find package "github.com/example/mock" in any of:
+note: no required module provides package docs in dry run

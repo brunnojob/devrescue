@@ -1,0 +1,14 @@
+# example.invalid/demo/app
+./cmd/app/main.go:5:2: no required module provides package github.com/example/missing; to add it:
+	go get github.com/example/missing
+FAIL	example.invalid/demo/app [setup failed]
+./pkg/store/db.go:12:2: cannot find package "github.com/example/legacy" in any of:
+	/usr/local/go/src/github.com/example/legacy (from $GOROOT)
+	/home/runner/go/src/github.com/example/legacy (from $GOPATH)
+./pkg/store/cache.go:8:2: missing go.sum entry for module providing package github.com/example/cache (imported by example.invalid/demo/pkg/store); to add:
+	go mod download github.com/example/cache
+./pkg/store/std.go:4:2: package example.invalid/missing/stdpkg is not in std (/usr/local/go/src/example.invalid/missing/stdpkg)
+package example.invalid/demo/worker
+	imports github.com/example/queue: cannot find package "github.com/example/queue" in any of:
+cannot find module providing package github.com/example/other: working directory is not part of a module
+go: go.mod file not found in current directory or any parent directory; see 'go help modules'
